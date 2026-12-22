@@ -17,15 +17,15 @@
 
 ## 版本
 
-插件 / 模块名称自带版本号，例如 **朴朴社群自动签到 v5.7**。
+插件 / 模块名称自带版本号，例如 **朴朴社群自动签到 v5.8**。
 装的哪一版，在 Loon「插件」列表或 Surge「模块」列表里一眼可见，不必翻日志。
 
 > 发布约定：改脚本时同步更新三处 —— `scripts/pupu_signin.js` 的 `VER`、
 > `loon/pupu_signin.plugin` 与 `surge/pupu_signin.sgmodule` 的 `#!name`。
 
-当前版本：**v5.7**
+当前版本：**v5.8**
 
-> v5.7：Surge 模块去掉 `#!system=ios`，支持 Surge Mac；新增 macOS 可选自动打开小程序工具 [`mac/`](mac/)。脚本签到逻辑与 v5.6 相同。
+> v5.8：新增可选 **Bark 推送**（`bark_url` / `argument=bark=...`），cron 结果通知同步推到手机；v5.7：Surge 模块支持 Surge Mac 并新增 [`mac/`](mac/) 自动打开小程序工具。
 
 ## 安装
 
@@ -42,7 +42,7 @@ https://raw.githubusercontent.com/justin0406/pupu-checkin/main/surge/pupu_signin
 ```ini
 [Script]
 pupu_signin = type=http-request, pattern=^https?://j1\.pupuapi\.com/client/game/task_system/, requires-body=false, script-path=https://raw.githubusercontent.com/justin0406/pupu-checkin/main/scripts/pupu_signin.js
-pupu_signin_cron = type=cron, cronexp="0,10,20,30,40,50 * * * *", script-path=https://raw.githubusercontent.com/justin0406/pupu-checkin/main/scripts/pupu_signin.js
+pupu_signin_cron = type=cron, cronexp="0,10,20,30,40,50 * * * *", timeout=20, script-path=https://raw.githubusercontent.com/justin0406/pupu-checkin/main/scripts/pupu_signin.js
 
 [MITM]
 hostname = %APPEND% j1.pupuapi.com
@@ -81,7 +81,7 @@ https://raw.githubusercontent.com/justin0406/pupu-checkin/main/loon/pupu_signin.
 ```ini
 [Script]
 http-request ^https?:\/\/j1\.pupuapi\.com\/client\/game\/task_system\/ script-path=https://raw.githubusercontent.com/justin0406/pupu-checkin/main/scripts/pupu_signin.js, requires-body=false, max-size=-1, binary-body-mode=false, tag=朴朴签到
-cron "0,10,20,30,40,50 * * * *" script-path=https://raw.githubusercontent.com/justin0406/pupu-checkin/main/scripts/pupu_signin.js, tag=朴朴签到定时
+cron "0,10,20,30,40,50 * * * *" script-path=https://raw.githubusercontent.com/justin0406/pupu-checkin/main/scripts/pupu_signin.js, timeout=20, tag=朴朴签到定时
 
 [MITM]
 hostname = %APPEND% j1.pupuapi.com
@@ -100,7 +100,7 @@ hostname = %APPEND% j1.pupuapi.com
 删除模块 / 插件后，以下存储键会残留（客户端无批量删键接口）：
 `pp_pupu_token`、`pp_pupu_gid`、`pp_pupu_ctx`、`pp_done`、`pp_done_tasks`、`pp_warn`、`pp_cred`、`pp_fail`。
 残留不影响功能。其中 `pp_pupu_token`（登录态）与 `pp_pupu_ctx`（门店、`pp-suid`、`pp-userid`）
-含身份信息，重装或转手设备前建议清除。
+含身份信息，重装或转手设备前建议清除。共享配置键 `bark_url` 不会被卸载删除，不再需要 Bark 时请手动清空。
 
 ## 首次使用
 
@@ -112,6 +112,29 @@ hostname = %APPEND% j1.pupuapi.com
 
 > 拦截规则只匹配 `j1.pupuapi.com/client/game/task_system/` 路径。实测打开小程序任意页面
 > （不必进签到页）即可抓到新 token；若长时间抓不到，进一次签到页。
+
+## Bark 推送（可选）
+
+默认只发客户端本地通知（`$notification.post`）。配置 Bark 后，**cron 模式下的结果通知会同时由 Bark 推送到手机**；通知去重 / 每日节流规则不变，未配置时不会发任何 Bark 请求。
+
+配置方式（二选一，`argument` 优先）：
+
+1. **持久化存储（推荐，青瓷与朴朴脚本共用同一个键）**：在 Surge / Loon 中运行一次临时脚本写入 `bark_url`：
+
+   ```js
+   $persistentStore.write('https://api.day.app/你的DeviceKey', 'bark_url');
+   $done();
+   ```
+
+   - 地址可直接粘贴 Bark App 里的推送地址：官方 `https://api.day.app/<key>` 或自托管 `https://<你的域名>/<key>`（支持带子路径，如 `https://example.com/bark/<key>`）
+   - 只填 device key（如 `xxxxx`）时默认走 `https://api.day.app`
+2. **模块 / 插件 `argument`**：`argument=bark=https://api.day.app/<key>`（值里含 `&` 等字符时请 URL 编码，例如 `bark=https%3A%2F%2Fapi.day.app%2Fkey`）
+
+推送使用 Bark V2 接口 `POST {server}/push`（JSON：`device_key` / `title` / `body` / `group`），标题形如 `朴朴签到 · 打卡成功`，`group=朴朴签到`。Bark 请求失败只写脚本日志（`bark: network error` / `bark: code=...`），不影响签到流程；cron 模式会等 Bark 推送完成后再结束（最多 9 秒，因此 cron 需配置 `timeout=20`）。
+
+> 注意：拦截阶段（打开小程序抓凭据时）必须保持**零阻塞**，所以「凭据已获取」只发本地通知，不发 Bark；最迟 10 分钟后的 cron 结果通知（打卡成功 / 今日已打卡 / 登录态不可用 / 打卡失败）会通过 Bark 送达。
+
+配置后可运行一次脚本验证（例如等待下一次打卡/手动触发 cron）。`bark_url` 含设备密钥，勿提交到仓库或发给他人。
 
 ## 工作原理
 
@@ -148,6 +171,8 @@ POST .../task/{gid}/{tid}/clock              （其他）
 
 **token 过期不发通知**（v5.6 起）：过期属正常状态，每天推送「请打开小程序」只是噪音。
 需要确认脚本状态时看日志，不要等通知。
+
+配置 Bark 后，上表中除「凭据已获取」外的通知都会同步推送 Bark（「凭据已获取」只在拦截阶段发本地通知，原因见 Bark 推送章节）；标题变为 `朴朴签到 · <标题>`。
 
 ## 接口说明
 
@@ -235,6 +260,7 @@ POST .../task/{gid}/{tid}/clock              （其他）
 | `pp_warn` | 最近一次登录态提醒的日期 |
 | `pp_cred` | 最近一次「凭据已获取」通知的日期 |
 | `pp_fail` | 最近一次失败通知的日期 |
+| `bark_url` | （与青瓷脚本共用）Bark 推送地址 / device key；可选，不自动清理 |
 
 所有日期型 key 用**固定键名 + 值存日期串**（`YYYY-M-D`，本地时间，不补零）。
 不要用 `pp_done_2026-11-10` 这类按日期命名的键：`$persistentStore` 只有读写、没有删除，

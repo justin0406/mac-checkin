@@ -55,9 +55,15 @@
  *   拦截阶段 $done({}) 之后脚本随时可能被回收，不能依赖拦截路径做任何异步后续。
  *   打卡时效完全由 cron 粒度决定，而用户打开小程序的时刻不受限（含凌晨）。
  *   不要"优化"成只在白天运行，否则夜间打开小程序的场景会静默漏打卡。
+ *
+ * 🔔 Bark 推送（可选）：
+ *   把 Bark App 的推送地址（如 https://api.day.app/xxxxxxxx）写入持久化存储键 bark_url，
+ *   或在模块/插件 argument 里加 bark=https://api.day.app/xxxxxxxx（有 & 时 URL 编码）。
+ *   两者都配置时 argument 优先；未配置则只发本地通知。青瓷与朴朴脚本共用 bark_url。
+ *   注意：拦截阶段的「凭据已获取」通知为保证零阻塞只发本地通知；其余 cron 结果通知会同步推 Bark。
  */
 
-var VER = "5.7";
+var VER = "5.8";
 var API = "https://j1.pupuapi.com";
 var TK = "pp_pupu_token";     // Authorization: Bearer ...
 var GK = "pp_pupu_gid";       // 活动 task_group_id
@@ -67,7 +73,9 @@ var KT = "pp_done_tasks";     // 值 = "日期|taskId1,taskId2"（今日已通�
 var KW = "pp_warn";           // 值 = 已提醒日期（登录态类，每天一条）
 var KC = "pp_cred";           // 值 = 已通知日期（抓到新凭据，每天一条）
 var KF = "pp_fail";           // 值 = 已通知日期（打卡失败，每天一条）
+var KB = "bark_url";          // Bark 推送地址（共享配置键，青瓷脚本同用；不写入/清理）
 var UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 27_0_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 MicroMessenger/8.0.79(0x18004f26) NetType/WIFI Language/zh_CN miniProgram/wxAPPID_PLACEHOLDER";
+var ARG = (typeof $argument !== "undefined" && $argument) ? String($argument) : "";
 
 function log(m) { try { console.log("[pupu_signin v" + VER + "] " + m); } catch (e) {} }
 function rd(k) { try { return $persistentStore.read(k); } catch (e) { return null; } }
@@ -99,9 +107,62 @@ function ctxBrief(ctx) {
   for (var i = 0; i < ks.length; i++) out.push(ks[i] + (ctx[ks[i]] ? "=ok" : "=-"));
   return out.join(" ");
 }
-function notify(t, b) { try { $notification.post(t, "朴朴签到", b); } catch (e) {} }
+function notify(t, b) {
+  try { $notification.post(t, "朴朴签到", b); } catch (e) {}
+  // 拦截阶段（存在 $request）必须零阻塞、立即 $done({})，不能等待 Bark HTTP 请求；
+  // cron 模式的全部通知（打卡成功/今日已打卡/登录态不可用/打卡失败）会同步推 Bark。
+  if (typeof $request === "undefined") barkNotify(t, b);
+}
 function parse(s) { try { return JSON.parse(s); } catch (e) { return {}; } }
 function once(fn) { var c = false; return function () { if (c) return; c = true; fn(); }; }
+
+// ---------------- Bark 推送（可选，与青瓷签到共用 bark_url 配置） ----------------
+// 支持三种配置形态：完整推送地址（官方/自托管，带子路径）、Bark device key（默认 api.day.app）、空（关闭）。
+function parseBark(raw) {
+  var s = String(raw || "").replace(/^\s+|\s+$/g, "");
+  if (!s) return null;
+  var m = /^(https?:\/\/.+?)\/([^\/?#]+)\/?$/.exec(s);
+  if (m) return { server: m[1].replace(/\/+$/, ""), key: m[2] };
+  if (/^https?:\/\//i.test(s)) return null;
+  if (/^[A-Za-z0-9_-]+$/.test(s)) return { server: "https://api.day.app", key: s };
+  return null;
+}
+function barkConfig() {
+  var arg = "";
+  var m = /(?:^|[&?])bark=([^&\s]+)/.exec(ARG);
+  if (m) { try { arg = decodeURIComponent(m[1]); } catch (e) { arg = m[1]; } }
+  return parseBark(arg || rd(KB));
+}
+// cron 模式下等待未完成的 Bark 请求再 $done；拦截模式不调 Bark（保持零阻塞）
+var pendingBark = 0;
+var barkFinish = null;
+function maybeFinishBark() {
+  if (pendingBark <= 0 && barkFinish) {
+    var fn = barkFinish; barkFinish = null; fn();
+  }
+}
+function barkNotify(t, b) {
+  var cfg = barkConfig();
+  if (!cfg) return;
+  pendingBark++;
+  var settled = false;
+  function doneOnce() { if (settled) return; settled = true; pendingBark--; maybeFinishBark(); }
+  try {
+    $httpClient.post({
+      url: cfg.server + "/push",
+      headers: { "Content-Type": "application/json; charset=utf-8" },
+      body: JSON.stringify({ device_key: cfg.key, title: "朴朴签到 · " + t, body: b || t, group: "朴朴签到" })
+    }, function (err, resp, data) {
+      if (err) log("bark: network error");
+      else {
+        var j = parse(data);
+        if (j && j.code !== undefined && Number(j.code) !== 200) log("bark: code=" + j.code);
+      }
+      doneOnce();
+    });
+  } catch (e) { log("bark: post failed"); doneOnce(); return; }
+  setTimeout(doneOnce, 8000);   // 兜底：Bark 请求无回调也不阻塞脚本结束
+}
 
 function hdr(name) {
   var h = (typeof $request !== "undefined" && $request.headers) || {};
@@ -377,7 +438,16 @@ function signin(finish) {
     // ============ cron 模式：完整打卡逻辑 ============
     log("cron fire");
     if (seenToday(KD)) { log("done today"); $done({}); return; }
-    signin(once(function () { $done({}); }));
+    var finish = once(function () {
+      if (pendingBark <= 0) { $done({}); return; }
+      barkFinish = function () { $done({}); };
+      // 兜底：Bark 9 秒内仍未全部回调也必须结束（模块/插件 cron 需设置 timeout>=20）
+      setTimeout(function () {
+        var fn = barkFinish; barkFinish = null;
+        if (fn) fn();
+      }, 9000);
+    });
+    signin(finish);
 
   } catch (e) {
     log("FATAL: " + (e && e.stack ? e.stack : e));

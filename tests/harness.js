@@ -89,6 +89,7 @@ function makeEnv(opts) {
   const ctx = {
     console: { log: (...a) => logs.push(a.join(' ')) },
     Date, JSON, Math, Object, String, Number, Array, Promise,
+    setTimeout: (fn, ms) => setTimeout(fn, ms),
     $persistentStore: {
       read: (k) => (k in store ? store[k] : null),
       write: (v, k) => { store[k] = v; },
@@ -96,12 +97,19 @@ function makeEnv(opts) {
     $notification: { post: (t, s, b) => notifications.push({ t, s, b }) },
     $httpClient: {
       get: (o, cb) => { requests.push({ method: 'GET', url: o.url, headers: o.headers }); const r = server.handler('GET', o.url); cb(r.err || null, r.err ? null : { status: r.status || 200, headers: {} }, r.body || ''); },
-      post: (o, cb) => { requests.push({ method: 'POST', url: o.url, headers: o.headers, body: o.body }); const r = server.handler('POST', o.url); cb(r.err || null, r.err ? null : { status: r.status || 200, headers: {} }, r.body || ''); },
+      post: (o, cb) => {
+        requests.push({ method: 'POST', url: o.url, headers: o.headers, body: o.body });
+        const r = /\/push$/.test(o.url)
+          ? (opts.barkErr ? { err: opts.barkErr } : { body: JSON.stringify({ code: 200, message: 'success' }) })
+          : server.handler('POST', o.url);
+        cb(r.err || null, r.err ? null : { status: r.status || 200, headers: {} }, r.body || '');
+      },
       put: (o, cb) => { requests.push({ method: 'PUT', url: o.url, headers: o.headers, body: o.body }); const r = server.handler('PUT', o.url); cb(r.err || null, r.err ? null : { status: r.status || 200, headers: {} }, r.body || ''); },
     },
     $done: () => doneResolve(),
   };
   if (opts.request) ctx.$request = opts.request;
+  if (opts.argument) ctx.$argument = opts.argument;
   return {
     ctx, store, notifications, requests, logs, done,
     run() { new vm.Script(SRC).runInNewContext(ctx); return done; },
@@ -263,6 +271,46 @@ const day = today();
   await run(e12b, '全完成');
   check('全完成写 KD + 通知', e12b.store.pp_done === day &&
     e12b.notifications.length === 1 && /今日已打卡/.test(e12b.notifications[0].t), e12b.notifications);
+
+  // 13 Bark 推送（可选，bark_url / argument=bark=...）
+  console.log('\n[13] Bark 推送：cron 通知同步推送，未配置不发');
+  const s13 = makeServer({ tasks: [T('t1', 0, false)] });
+  const e13 = makeEnv({ store: seededStore({ bark_url: 'https://api.day.app/KeyPupu123' }), server: s13 });
+  await run(e13, 'Bark推送');
+  const bark13 = e13.requests.filter((r) => r.url === 'https://api.day.app/push');
+  check('Bark POST 1 次', bark13.length === 1, e13.requests);
+  const bp13 = JSON.parse((bark13[0] || {}).body || '{}');
+  check('Bark payload 正确（title/body/group/device_key）',
+    bp13.device_key === 'KeyPupu123' && bp13.title === '朴朴签到 · 打卡成功' &&
+    /任务t1/.test(bp13.body || '') && bp13.group === '朴朴签到', bp13);
+  check('未配置 Bark 时不发 /push', e3.requests.every((r) => !/\/push$/.test(r.url)), e3.requests);
+
+  console.log('\n[13b] Bark：拦截模式仍保持零请求（凭据通知仅本地）');
+  const e13b = makeEnv({
+    store: { bark_url: 'https://api.day.app/KeyPupu123' },
+    request: {
+      method: 'GET',
+      url: 'https://j1.pupuapi.com/client/game/task_system/user_tasks/task_groups/' + GID,
+      headers: { Authorization: 'Bearer AAA.BBB.TOK', 'pp_storeid': 'S9' },
+    },
+  });
+  await run(e13b, '拦截+Bark');
+  check('拦截零网络请求（含不发 Bark）', e13b.requests.length === 0, e13b.requests);
+  check('本地凭据通知仍发 1 条', e13b.notifications.length === 1 && /凭据已获取/.test(e13b.notifications[0].t), e13b.notifications);
+
+  console.log('\n[13c] Bark：argument 覆盖并支持自托管路径；Bark 失败不影响打卡');
+  const s13c = makeServer({ tasks: [T('t1', 0, false)] });
+  const e13c = makeEnv({
+    store: seededStore({ bark_url: 'https://api.day.app/oldkey' }),
+    server: s13c,
+    argument: 'bark=https%3A%2F%2Fbark.example.com%2Fbark%2Fnewkey',
+    barkErr: 'timeout',
+  });
+  await run(e13c, 'Bark-arg');
+  const bark13c = e13c.requests.filter((r) => r.url === 'https://bark.example.com/bark/push');
+  check('自托管地址拼 /push 且使用 argument 的 key',
+    bark13c.length === 1 && JSON.parse(bark13c[0].body).device_key === 'newkey', e13c.requests);
+  check('Bark 失败仍完成打卡且写完成标记前的通知正常', s13c.clocks.includes('t1') && e13c.notifications.length === 1, { clocks: s13c.clocks, notifications: e13c.notifications });
 
   const failed = results.filter((r) => !r.ok);
   console.log('\n' + (failed.length ? '❌ ' + failed.length + '/' + results.length + ' FAILED' : '✅ ' + results.length + '/' + results.length + ' passed'));

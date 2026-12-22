@@ -1,4 +1,4 @@
-#!name=朴朴社群自动签到 v5.7
+#!name=朴朴社群自动签到 v5.8
 #!desc=朴朴超市小程序社群打卡：零阻塞抓取凭据 + 定时自动打卡（兼容 iOS Surge 与 Surge Mac）
 #!author=justin0406
 #!homepage=https://github.com/justin0406/pupu-checkin
@@ -9,7 +9,7 @@ pupu_signin = type=http-request, pattern=^https?://j1\.pupuapi\.com/client/game/
 
 # 每 10 分钟检查一次，token 有效时自动打卡
 # Surge 的定时脚本参数名是 cronexp（不是 cron），表达式含空格必须加引号
-pupu_signin_cron = type=cron, cronexp="0,10,20,30,40,50 * * * *", script-path=https://raw.githubusercontent.com/justin0406/pupu-checkin/main/scripts/pupu_signin.js
+pupu_signin_cron = type=cron, cronexp="0,10,20,30,40,50 * * * *", timeout=20, script-path=https://raw.githubusercontent.com/justin0406/pupu-checkin/main/scripts/pupu_signin.js
 
 [MITM]
 hostname = %APPEND% j1.pupuapi.com
