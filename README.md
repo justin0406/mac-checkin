@@ -1,8 +1,8 @@
 # 朴朴社群自动签到
 
-朴朴超市微信小程序「社群打卡领福利」自动签到脚本，支持 **Surge** 与 **Loon**。
+朴朴超市微信小程序「社群打卡领福利」自动签到脚本，支持 **Surge**（iOS / **Surge Mac**）与 **Loon**。
 
-打开小程序时脚本自动抓取登录态，随后由定时任务在 **10 分钟内**完成打卡，无需手动点「打卡」按钮。
+打开小程序时脚本自动抓取登录态，随后由定时任务在 **10 分钟内**完成打卡，无需手动点「打卡」按钮。macOS 上还可用 [`mac/`](mac/) 的辅助工具每天自动打开小程序刷新 token，实现免手动。
 
 ## 能做什么 / 不能做什么
 
@@ -13,17 +13,19 @@
 | ✅ 自动适配 | 活动每周轮换，`task_group_id` 从请求中抓取，换周无需改配置 |
 | ❌ 无法续期 | token 约 2 小时寿命，只能由小程序原生桥刷新，脚本不能自行延长 |
 | ❌ 无法离线 | cron 由客户端触发，Surge / Loon 未运行或设备离线时不执行 |
-| ❌ 无法免开小程序 | 一整天不打开小程序，当天无法打卡（微信登录态机制决定，非脚本限制）|
+| ⚠️ 需定期打开小程序 | 一整天不打开小程序当天无法打卡（微信登录态机制决定）。iOS 需手动打开；**macOS 可按 [`mac/README.md`](mac/README.md) 配置由 Surge Mac + UI 自动化每天定时打开小程序**（需保持 Mac 微信登录、屏幕解锁） |
 
 ## 版本
 
-插件 / 模块名称自带版本号，例如 **朴朴社群自动签到 v5.6**。
+插件 / 模块名称自带版本号，例如 **朴朴社群自动签到 v5.7**。
 装的哪一版，在 Loon「插件」列表或 Surge「模块」列表里一眼可见，不必翻日志。
 
 > 发布约定：改脚本时同步更新三处 —— `scripts/pupu_signin.js` 的 `VER`、
 > `loon/pupu_signin.plugin` 与 `surge/pupu_signin.sgmodule` 的 `#!name`。
 
-当前版本：**v5.6**
+当前版本：**v5.7**
+
+> v5.7：Surge 模块去掉 `#!system=ios`，支持 Surge Mac；新增 macOS 可选自动打开小程序工具 [`mac/`](mac/)。脚本签到逻辑与 v5.6 相同。
 
 ## 安装
 
@@ -45,6 +47,26 @@ pupu_signin_cron = type=cron, cronexp="0,10,20,30,40,50 * * * *", script-path=ht
 [MITM]
 hostname = %APPEND% j1.pupuapi.com
 ```
+
+### Surge Mac
+
+`surge/pupu_signin.sgmodule` 不再限制 `#!system=ios`，Surge Mac（实测 6.6.0）可直接安装同一地址：
+
+1. 安装上面的模块并启用
+2. 开启 Surge Mac 的 **增强模式（Enhanced Mode / VIF）**
+3. 开启 **MITM**，生成/安装 Surge CA，并在「钥匙串访问」中设为**始终信任**
+4. 保持 Mac 不休眠（`pmset` 中 `sleep 0`）且 Surge 常驻
+5. 在 Mac 版微信（实测 4.2.1）里打开朴朴小程序，进入一次「社群打卡领福利」页完成首次播种
+
+Mac 端说明：
+
+- `wake-system` 是 iOS 专属参数，Surge 模块中未使用；Mac 上 cron 只在 Surge 运行且 Mac 未休眠时触发
+- Mac 微信 4.x 的小程序跑在 `WeChatAppEx Helper` 进程；Surge 增强模式 + MITM 实测可正常解密，未遇到证书固定
+- **全自动（可选）**：token 约 2 小时过期，需要每天重新打开小程序。macOS 可用 [`mac/`](mac/) 的 `WeChatAuto.app` + `pupu_auto.py` + LaunchAgent 每天定时打开小程序并立即触发 Surge 打卡；详见 [`mac/README.md`](mac/README.md)
+- 不配 `mac/` 自动化时，与 iOS 一样需每天至少手动打开一次小程序（任意页面即可；打开后 10 分钟内自动打卡）
+- 若脚本放在 `~/Documents` 等受保护目录，Surge 网络扩展读取脚本可能超时；建议把脚本副本放到 `~/Library/Application Support/Surge/scripts/` 后用本地路径引用
+- 日志在 `~/Library/Logs/Surge/Scripts/`；Surge 持久化存储在 `~/Library/Application Support/com.nssurge.surge-mac/SGJSVMPersistentStore/`
+- Mac 微信 4.2.1 退出/重启后需要手机确认登录一次（设置中未找到“自动登录”开关），只要微信保持运行就不影响自动打卡；开启 FileVault 的 Mac 重启后需人工解锁系统
 
 ### Loon
 

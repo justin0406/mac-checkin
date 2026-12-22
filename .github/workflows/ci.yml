@@ -32,6 +32,17 @@ jobs:
           ! grep -Eq 'type=cron, *cron="' surge/pupu_signin.sgmodule
           # requires-body 文档值是 true/false，不是 0/1
           ! grep -Eq 'requires-body=[01]' surge/pupu_signin.sgmodule
+          # Surge 模块需兼容 Surge Mac：不能声明 #!system=ios，否则 Surge Mac 不加载
+          ! grep -q '^#!system=ios' surge/pupu_signin.sgmodule || { echo 'Surge 模块不能限制 #!system=ios（需兼容 Surge Mac）'; exit 1; }
+
+      - name: macOS 辅助工具静态检查
+        run: |
+          set -euo pipefail
+          python3 -m py_compile mac/pupu_auto.py
+          bash -n mac/install.sh
+          # 版本升级 v5.7 后，mac 说明与 Surge 模块描述应保持一致
+          grep -q '^#!name=朴朴社群自动签到 v' surge/pupu_signin.sgmodule
+          [ -f mac/README.md ] && [ -f mac/src/WeChatAuto.swift ]
 
       - name: 版本三处一致性（脚本 VER / Surge #!name / Loon #!name / README）
         run: |

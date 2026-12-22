@@ -1,7 +1,8 @@
 /**
- * 朴朴超市微信小程序 - 社群打卡自动签到 (Surge / Loon Script)
+ * 朴朴超市微信小程序 - 社群打卡自动签到 (Surge / Surge Mac / Loon Script)
  *
  * 接口基于 2026-11 版本实测。活动每周轮换，task_group_id 由脚本从请求中自动抓取，
+ * macOS 端可配合 mac/ 下的自动打开脚本每天刷新 token（见 mac/README.md）。
  * 不绑定任何具体活动，换周无需改脚本。
  *
  * ⚠ 接口要点（2026-11 实测）：
@@ -56,7 +57,7 @@
  *   不要"优化"成只在白天运行，否则夜间打开小程序的场景会静默漏打卡。
  */
 
-var VER = "5.6";
+var VER = "5.7";
 var API = "https://j1.pupuapi.com";
 var TK = "pp_pupu_token";     // Authorization: Bearer ...
 var GK = "pp_pupu_gid";       // 活动 task_group_id

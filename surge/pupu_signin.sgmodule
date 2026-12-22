@@ -1,6 +1,5 @@
-#!name=朴朴社群自动签到 v5.6
-#!desc=朴朴超市小程序社群打卡：零阻塞抓取凭据 + 定时自动打卡
-#!system=ios
+#!name=朴朴社群自动签到 v5.7
+#!desc=朴朴超市小程序社群打卡：零阻塞抓取凭据 + 定时自动打卡（兼容 iOS Surge 与 Surge Mac）
 #!author=justin0406
 #!homepage=https://github.com/justin0406/pupu-checkin
 
