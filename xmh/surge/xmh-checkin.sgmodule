@@ -1,0 +1,13 @@
+#!name=星妈会每日签到
+#!desc=星妈会（飞鹤）小程序每日签到：积分页「立即签到」自动完成，零阻塞抓取登录态 + 定时检查（兼容 iOS Surge 与 Surge Mac）
+
+[Script]
+# 任意 momclub API 请求头里抓 authorization / UA / appversion（只存不发，立即放行）
+星妈会捕获 = type=http-request,pattern=^https?://momclub\.feihe\.com/capis/,script-path=https://raw.githubusercontent.com/justin0406/miniapp-checkin/main/xmh/scripts/xmh_sign.js,requires-body=false,timeout=10,script-update-interval=86400
+# 打开小程序时 POST /capis/social/ma 会用微信登录 code 换新 token（约 7 天有效）
+星妈会登录态 = type=http-response,pattern=^https?://momclub\.feihe\.com/capis/social/ma,script-path=https://raw.githubusercontent.com/justin0406/miniapp-checkin/main/xmh/scripts/xmh_sign.js,requires-body=true,timeout=10,script-update-interval=86400
+# 每 30 分钟检查一次：校验 token → 查签到状态 → 未签则签
+星妈会维持 = type=cron,cronexp="0,30 * * * *",script-path=https://raw.githubusercontent.com/justin0406/miniapp-checkin/main/xmh/scripts/xmh_sign.js,timeout=30,script-update-interval=86400
+
+[MITM]
+hostname = %APPEND% momclub.feihe.com

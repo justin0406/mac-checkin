@@ -229,13 +229,16 @@ def main():
             log("FAIL: cannot launch WeChat")
             return 2
 
-    # 等待微信窗口出现
-    wins = []
-    for _ in range(24):
-        wins = [w for w in windows() if w.get("name") == "微信"]
-        if wins:
-            break
-        time.sleep(0.5)
+    # 等待微信窗口出现；进程在但主窗口被关到 Dock（Cmd+W）时 open -a 可重新唤出
+    wins = [w for w in windows() if w.get("name") == "微信"]
+    if not wins:
+        log("WeChat window not visible, reopening via open -a")
+        run(["/usr/bin/open", "-a", "/Applications/WeChat.app"])
+        for _ in range(24):
+            time.sleep(0.5)
+            wins = [w for w in windows() if w.get("name") == "微信"]
+            if wins:
+                break
     if not wins:
         log("FAIL: no WeChat window after wait")
         return 2

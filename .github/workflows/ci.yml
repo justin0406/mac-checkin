@@ -8,8 +8,7 @@ on:
 
 jobs:
   test:
-    # 固定 24.04：ubuntu-latest 正在向 26.04 迁移，grep/sed 行为变化可能影响检查
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -19,39 +18,51 @@ jobs:
           node-version: 22
 
       - name: 语法检查
-        run: node --check scripts/pupu_signin.js
+        run: |
+          node --check pupu/scripts/pupu_signin.js
+          node --check xmh/scripts/xmh_sign.js
 
       - name: 行为测试（vm 假服务端）
-        run: node tests/harness.js scripts/pupu_signin.js
+        run: |
+          node pupu/tests/harness.js pupu/scripts/pupu_signin.js
+          node xmh/tests/harness.js xmh/scripts/xmh_sign.js
 
-      - name: Surge 模块静态检查（cronexp / requires-body 布尔值）
+      - name: Surge 模块静态检查（朴朴 + 星妈会）
         run: |
           set -euo pipefail
-          # cron 脚本参数名是 cronexp，不是 cron（Surge 官方文档无 cron 别名）
-          grep -Eq 'type=cron, *cronexp="' surge/pupu_signin.sgmodule
-          ! grep -Eq 'type=cron, *cron="' surge/pupu_signin.sgmodule
-          # requires-body 文档值是 true/false，不是 0/1
-          ! grep -Eq 'requires-body=[01]' surge/pupu_signin.sgmodule
-          # Surge 模块需兼容 Surge Mac：不能声明 #!system=ios，否则 Surge Mac 不加载
-          ! grep -q '^#!system=ios' surge/pupu_signin.sgmodule || { echo 'Surge 模块不能限制 #!system=ios（需兼容 Surge Mac）'; exit 1; }
+          # 朴朴
+          grep -Eq 'type=cron, *cronexp="' pupu/surge/pupu_signin.sgmodule
+          ! grep -Eq 'type=cron, *cron="' pupu/surge/pupu_signin.sgmodule
+          ! grep -Eq 'requires-body=[01]' pupu/surge/pupu_signin.sgmodule
+          ! grep -q '^#!system=ios' pupu/surge/pupu_signin.sgmodule
+          grep -q 'miniapp-checkin/main/pupu/scripts/pupu_signin.js' pupu/surge/pupu_signin.sgmodule
+          grep -q 'miniapp-checkin/main/pupu/scripts/pupu_signin.js' pupu/loon/pupu_signin.plugin
+          # 星妈会
+          grep -q '^\[Script\]' xmh/surge/xmh-checkin.sgmodule
+          grep -Eq 'type=cron, *cronexp="' xmh/surge/xmh-checkin.sgmodule
+          ! grep -Eq 'type=cron, *cron=' xmh/surge/xmh-checkin.sgmodule
+          ! grep -q '^#!system=ios' xmh/surge/xmh-checkin.sgmodule
+          grep -Eq '^hostname = %APPEND% momclub\.feihe\.com' xmh/surge/xmh-checkin.sgmodule
+          grep -q 'miniapp-checkin/main/xmh/scripts/xmh_sign.js' xmh/surge/xmh-checkin.sgmodule
+
+      - name: 朴朴版本一致性（脚本 VER / Surge #!name / Loon #!name / README）
+        run: |
+          set -euo pipefail
+          norm() { printf '%s' "$1" | sed 's/^v//'; }
+          v_js=$(node -e 'console.log(require("fs").readFileSync("pupu/scripts/pupu_signin.js","utf8").match(/var VER = "([^"]+)"/)[1])')
+          v_surge=$(grep -m1 '^#!name=' pupu/surge/pupu_signin.sgmodule | grep -oE 'v[0-9.]+$')
+          v_loon=$(grep -m1 '^#!name=' pupu/loon/pupu_signin.plugin | grep -oE 'v[0-9.]+$')
+          v_readme=$(grep -m1 '当前版本' pupu/README.md | grep -oE 'v[0-9.]+' || true)
+          echo "js=$v_js surge=$v_surge loon=$v_loon readme=$v_readme"
+          [[ -n "$v_readme" ]]
+          [[ "$(norm "$v_js")" == "$(norm "$v_surge")" && "$(norm "$v_js")" == "$(norm "$v_loon")" && "$(norm "$v_js")" == "$(norm "$v_readme")" ]]
 
       - name: macOS 辅助工具静态检查
         run: |
           set -euo pipefail
-          python3 -m py_compile mac/pupu_auto.py
+          python3 -m py_compile mac/pupu_auto.py mac/xmh_auto.py
           bash -n mac/install.sh
-          # 版本升级 v5.7 后，mac 说明与 Surge 模块描述应保持一致
-          grep -q '^#!name=朴朴社群自动签到 v' surge/pupu_signin.sgmodule
-          [ -f mac/README.md ] && [ -f mac/src/WeChatAuto.swift ]
-
-      - name: 版本三处一致性（脚本 VER / Surge #!name / Loon #!name / README）
-        run: |
-          set -euo pipefail
-          norm() { printf '%s' "$1" | sed 's/^v//'; }
-          v_js=$(node -e 'console.log(require("fs").readFileSync("scripts/pupu_signin.js","utf8").match(/var VER = "([^"]+)"/)[1])')
-          v_surge=$(grep -m1 '^#!name=' surge/pupu_signin.sgmodule | grep -oE 'v[0-9.]+$')
-          v_loon=$(grep -m1 '^#!name=' loon/pupu_signin.plugin | grep -oE 'v[0-9.]+$')
-          v_readme=$(grep -m1 '当前版本' README.md | grep -oE 'v[0-9.]+' || true)
-          echo "js=$v_js surge=$v_surge loon=$v_loon readme=$v_readme"
-          [[ -n "$v_readme" ]]
-          [[ "$(norm "$v_js")" == "$(norm "$v_surge")" && "$(norm "$v_js")" == "$(norm "$v_loon")" && "$(norm "$v_js")" == "$(norm "$v_readme")" ]]
+          test -f mac/src/WeChatAuto.swift
+          test -f mac/assets/xmh_icon.png
+          test -f mac/README.md
+          test -f README.md

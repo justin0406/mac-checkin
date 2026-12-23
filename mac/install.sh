@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
-# 安装 macOS 端“每天自动打开朴朴小程序刷新 token”的辅助工具。
-# 用法：bash mac/install.sh [--rebuild]
-#   --rebuild  强制重新编译 /Applications/WeChatAuto.app（会重置已授予的辅助功能/屏幕录制权限）
+# 安装/更新本仓库两个小程序（朴朴、星妈会）在 macOS 上的每日自动打开工具。
+# 用法：
+#   bash mac/install.sh              # 安装/更新朴朴 + 星妈会
+#   bash mac/install.sh pupu         # 只安装/更新朴朴
+#   bash mac/install.sh xmh          # 只安装/更新星妈会
+#   bash mac/install.sh all --rebuild  # 强制重新编译 /Applications/WeChatAuto.app（会重置已授予权限）
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -9,10 +12,16 @@ MAC_DIR="$REPO_DIR/mac"
 APP="/Applications/WeChatAuto.app"
 INSTALL_DIR="$HOME/Library/Application Support/WeChatAuto"
 LA_DIR="$HOME/Library/LaunchAgents"
-PLIST="$LA_DIR/com.justin.pupu-auto.plist"
 PYTHON_BIN="${PYTHON_BIN:-/usr/bin/python3}"
+ONLY="all"
 REBUILD=0
-[ "${1:-}" = "--rebuild" ] && REBUILD=1
+for arg in "$@"; do
+  case "$arg" in
+    --rebuild) REBUILD=1 ;;
+    pupu|xmh|all) ONLY="$arg" ;;
+    *) echo "未知参数：$arg（可用：pupu / xmh / all / --rebuild）" >&2; exit 1 ;;
+  esac
+done
 
 if [ "$(uname -s)" != "Darwin" ]; then
   echo "仅支持 macOS" >&2
@@ -31,12 +40,12 @@ if [ ! -x "$PYTHON_BIN" ]; then
   exit 1
 fi
 if ! "$PYTHON_BIN" -c 'from PIL import Image' >/dev/null 2>&1; then
-  echo "⚠️  $PYTHON_BIN 未安装 Pillow：无法截图识别朴朴图标，将退化为点击“最近使用”第一个图标。" >&2
-  echo "    建议先执行：$PYTHON_BIN -m pip install --user pillow" >&2
+  echo "⚠️  ${PYTHON_BIN} 未安装 Pillow：无法截图识别图标（将退化点击“最近使用”第一个图标）。" >&2
+  echo "    建议先执行：${PYTHON_BIN} -m pip install --user pillow" >&2
 fi
 
 if [ ! -d "$APP" ] || [ "$REBUILD" = "1" ]; then
-  echo "==> 编译 WeChatAuto.app 到 $APP"
+  echo "==> 编译 WeChatAuto.app 到 ${APP}"
   rm -rf "$APP"
   mkdir -p "$APP/Contents/MacOS"
   cat > "$APP/Contents/Info.plist" <<'PLIST'
@@ -60,62 +69,89 @@ PLIST
   swiftc -O -o "$APP/Contents/MacOS/WeChatAuto" "$MAC_DIR/src/WeChatAuto.swift"
   codesign --force --deep --sign - "$APP"
 else
-  echo "==> 已存在 ${APP}，跳过编译（重新编译/签名会重置辅助功能与屏幕录制授权；确需重编请运行 bash mac/install.sh --rebuild）"
+  echo "==> 已存在 ${APP}，跳过编译（重新编译/签名会重置辅助功能与屏幕录制授权；确需重编请加 --rebuild）"
 fi
 
-echo "==> 安装自动任务脚本到 $INSTALL_DIR"
 mkdir -p "$INSTALL_DIR" "$LA_DIR" "$HOME/Library/Logs"
-cp "$MAC_DIR/pupu_auto.py" "$INSTALL_DIR/pupu_auto.py"
-chmod +x "$INSTALL_DIR/pupu_auto.py"
 
-echo "==> 写入 LaunchAgent：$PLIST"
-cat > "$PLIST" <<EOF
+write_calendar_plist() {
+  # $1=label $2=script $3=plist $4=outlog $5=errlog $6=hours_csv $7=minute
+  local label="$1" script="$2" plist="$3" outlog="$4" errlog="$5" hours="$6" minute="$7"
+  local entries="" h
+  IFS=',' read -r -a _hours <<< "$hours"
+  for h in "${_hours[@]}"; do
+    entries="${entries}    <dict><key>Hour</key><integer>${h}</integer><key>Minute</key><integer>${minute}</integer></dict>
+"
+  done
+  cat > "$plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>Label</key><string>com.justin.pupu-auto</string>
+  <key>Label</key><string>${label}</string>
   <key>ProgramArguments</key>
   <array>
-    <string>$PYTHON_BIN</string>
-    <string>$INSTALL_DIR/pupu_auto.py</string>
+    <string>${PYTHON_BIN}</string>
+    <string>${script}</string>
   </array>
   <key>StartCalendarInterval</key>
   <array>
-    <dict><key>Hour</key><integer>8</integer><key>Minute</key><integer>0</integer></dict>
-    <dict><key>Hour</key><integer>9</integer><key>Minute</key><integer>0</integer></dict>
-    <dict><key>Hour</key><integer>10</integer><key>Minute</key><integer>0</integer></dict>
-    <dict><key>Hour</key><integer>12</integer><key>Minute</key><integer>0</integer></dict>
-    <dict><key>Hour</key><integer>15</integer><key>Minute</key><integer>0</integer></dict>
-    <dict><key>Hour</key><integer>18</integer><key>Minute</key><integer>0</integer></dict>
-    <dict><key>Hour</key><integer>21</integer><key>Minute</key><integer>0</integer></dict>
-  </array>
+${entries}  </array>
   <key>EnvironmentVariables</key>
   <dict><key>PYTHONUNBUFFERED</key><string>1</string></dict>
-  <key>StandardOutPath</key><string>$HOME/Library/Logs/pupu-auto.launchd.log</string>
-  <key>StandardErrorPath</key><string>$HOME/Library/Logs/pupu-auto.launchd.err.log</string>
+  <key>StandardOutPath</key><string>${outlog}</string>
+  <key>StandardErrorPath</key><string>${errlog}</string>
   <key>ProcessType</key><string>Background</string>
 </dict>
 </plist>
 EOF
-plutil -lint "$PLIST" >/dev/null
-launchctl bootout "gui/$(id -u)/com.justin.pupu-auto" 2>/dev/null || true
-launchctl bootstrap "gui/$(id -u)" "$PLIST"
+  plutil -lint "$plist" >/dev/null
+  launchctl bootout "gui/$(id -u)/${label}" 2>/dev/null || true
+  launchctl bootstrap "gui/$(id -u)" "$plist"
+}
+
+if [ "$ONLY" != "xmh" ]; then
+  echo "==> 安装朴朴自动任务"
+  cp "$MAC_DIR/pupu_auto.py" "$INSTALL_DIR/pupu_auto.py"
+  chmod +x "$INSTALL_DIR/pupu_auto.py"
+  write_calendar_plist "com.justin.pupu-auto" \
+    "$INSTALL_DIR/pupu_auto.py" "$LA_DIR/com.justin.pupu-auto.plist" \
+    "$HOME/Library/Logs/pupu-auto.launchd.log" "$HOME/Library/Logs/pupu-auto.launchd.err.log" \
+    "8,9,10,12,15,18,21" 0
+fi
+
+if [ "$ONLY" != "pupu" ]; then
+  echo "==> 安装星妈会自动任务"
+  cp "$MAC_DIR/xmh_auto.py" "$INSTALL_DIR/xmh_auto.py"
+  cp "$MAC_DIR/assets/xmh_icon.png" "$INSTALL_DIR/xmh_icon.png"
+  chmod +x "$INSTALL_DIR/xmh_auto.py"
+  write_calendar_plist "com.justin.xmh-auto" \
+    "$INSTALL_DIR/xmh_auto.py" "$LA_DIR/com.justin.xmh-auto.plist" \
+    "$HOME/Library/Logs/xmh-auto.launchd.log" "$HOME/Library/Logs/xmh-auto.launchd.err.log" \
+    "8,12,18" 20
+fi
 
 cat <<EOF
 
-安装完成。还需手动完成以下步骤：
+安装完成（范围：${ONLY}）。还需手动完成以下步骤：
 
   1) 系统设置 → 隐私与安全性 → 辅助功能：添加并打开 ${APP}（必需）
-  2) 系统设置 → 隐私与安全性 → 屏幕与系统录音：添加并打开 ${APP}（推荐，用于识别朴朴图标）
-     （若之后重新编译过 WeChatAuto.app，需要先删除旧条目再重新添加授权）
-  3) 打开 Mac 微信并登录，打开一次朴朴小程序进入「社群打卡领福利」页完成首次播种
-  4) 确认 Surge Mac 已安装并启用朴朴模块、开启增强模式与 MITM
-  5) 测试（会立即跑完整自动流程）：
-       $PYTHON_BIN "$INSTALL_DIR/pupu_auto.py" --force
-     或直接触发 LaunchAgent：
+  2) 系统设置 → 隐私与安全性 → 屏幕与系统录音：添加并打开 ${APP}（推荐）
+     （两个自动化共用同一个 WeChatAuto.app，授权一次即可；重新编译后需删旧条目重加）
+  3) 确认 Surge Mac 已安装对应模块（pupu/surge/pupu_signin.sgmodule、xmh/surge/xmh-checkin.sgmodule），
+     开启增强模式与 MITM、Surge CA 已加入系统钥匙串并设为始终信任
+  4) 在 Mac 微信里分别打开一次朴朴小程序（进入「社群打卡领福利」页）和星妈会小程序（看到「立即签到」）
+  5) 测试（--force 会立即跑一次完整 UI 流程）：
+       ${PYTHON_BIN} "${INSTALL_DIR}/pupu_auto.py" --force
+       ${PYTHON_BIN} "${INSTALL_DIR}/xmh_auto.py" --force
+     或触发 LaunchAgent：
        launchctl kickstart -k "gui/$(id -u)/com.justin.pupu-auto"
+       launchctl kickstart -k "gui/$(id -u)/com.justin.xmh-auto"
 
-日常自动运行：每天 08:00 / 09:00 / 10:00 / 12:00 / 15:00 / 18:00 / 21:00（当天已打卡则自动跳过）。
-日志：$HOME/Library/Logs/wechat-auto.log
+日常调度：
+  朴朴   每天 08:00/09:00/10:00/12:00/15:00/18:00/21:00（当天已打卡则跳过）
+  星妈会 每天 08:20/12:20/18:20（token 今日已刷新则跳过 UI，只触发 Surge 签到检查）
+日志：
+  ~/Library/Logs/wechat-auto.log
+  ~/Library/Logs/wechat-xmh-auto.log
 EOF
