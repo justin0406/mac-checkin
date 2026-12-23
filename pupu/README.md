@@ -17,14 +17,15 @@
 
 ## 版本
 
-模块名称自带版本号，例如 **朴朴社群自动签到 v5.10**。
+模块名称自带版本号，例如 **朴朴社群自动签到 v5.11**。
 装的哪一版，在 Surge「模块」列表里一眼可见，不必翻日志。
 
-> 发布约定：改脚本时同步更新两处 —— `scripts/pupu_signin.js` 的 `VER`、
-> `surge/pupu_signin.sgmodule` 的 `#!name`。
+> 发布约定：改脚本时同步更新三处 —— `scripts/pupu_signin.js` 的 `VER`、
+> `surge/pupu_signin.sgmodule` 的 `#!name`、本文件「当前版本」；CI 的 `test_versions.py` 会检查一致。
 
-当前版本：**v5.10**
+当前版本：**v5.11**
 
+> v5.11：脚本改用 ES6 声明；macOS 自动化截图只截微信窗口并改用 mkstemp 临时文件；新增三脚本 Bark 解析一致性与版本一致性测试。
 > v5.10：移除 Loon 插件与 iOS 说明，统一为 Surge Mac 环境。
 > v5.9：修复通知重复 —— 当天已发过任务级通知（打卡成功 / 任务已完成）后，后续服务端确认全部完成时不再重复推活动级「今日已打卡」；仅在当天没有任何任务级通知（如手动在小程序里签到）时补发一条汇总。
 > v5.8：新增可选 **Bark 推送**（`bark_url` / `argument=bark=...`），cron 结果通知同步推到手机；v5.7：Surge 模块支持 Surge Mac 并新增 [`mac/`](../mac/) 自动打开小程序工具。

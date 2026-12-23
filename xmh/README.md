@@ -1,6 +1,8 @@
 # 星妈会每日签到（Surge Mac）
 
-星妈会（飞鹤）微信小程序「积分」页的每日「立即签到」自动签到脚本。打开一次小程序抓取登录态后，由定时任务每 30 分钟检查并自动完成签到；macOS 上还可用 [`mac/`](../mac/) 每天自动打开小程序刷新登录态，并支持 Bark 推送到手机。
+当前版本：**v1.0.0**
+
+星妈会（飞鹤）微信小程序「积分」页的每日「立即签到」自动签到脚本。打开一次小程序抓取登录态后，由定时任务每 30 分钟检查并自动完成签到；macOS 上还可用 [`mac/`](../mac/) 在 token 超过约 5 天时自动打开小程序刷新登录态，并支持 Bark 推送到手机。
 
 ## 能做什么 / 不能做什么
 
@@ -10,7 +12,7 @@
 | ✅ 自动签到 | 每 30 分钟检查：校验登录态 → 查询签到状态 → 未签则调用 `POST /capis/c/activity/todo/checkIn`，并回查列表/积分确认结果 |
 | ✅ 自动适配 | 签到活动 ID 从 `checkInTodo.id` 动态读取（实测 1111），接口改活动也不用改配置 |
 | ✅ 可选 Bark 推送 | 与青瓷 / 朴朴脚本共用 `bark_url`，签到成功 / 今日已签到 / 登录态失效 / 失败都会推到手机 |
-| ⚠️ 登录态约 7 天 | `social/ma` 返回 `expiresIn=604800`（7 天），客户端无法自行续期，需要定期打开小程序刷新；**macOS 可按 [`mac/README.md`](../mac/README.md) 配置每天自动打开小程序** |
+| ⚠️ 登录态约 7 天 | `social/ma` 返回 `expiresIn=604800`（7 天），客户端无法自行续期，需要定期打开小程序刷新；**macOS 可按 [`mac/README.md`](../mac/README.md) 配置按需（超过约 5 天）自动打开小程序** |
 | ❌ 无法离线 | cron 由 Surge Mac 触发，Surge Mac 未运行或 Mac 休眠/离线时不执行 |
 
 ## 安装
@@ -36,7 +38,7 @@ https://raw.githubusercontent.com/justin0406/mac-checkin/main/xmh/surge/xmh-chec
 2. 开启 **HTTPS 解密（MITM）**，生成/安装 Surge CA，并在「钥匙串访问」中设为**始终信任**
 3. 保持 Mac 不休眠（`pmset` 中 `sleep 0`）且 Surge 常驻
 4. 在 Mac 版微信（实测 4.2.1）里打开星妈会小程序；实测 Mac 微信 4.x 小程序运行在 `WeChatAppEx Helper` 进程，Surge 增强模式 + MITM 可正常解密，未遇到证书固定
-5. 如需每天自动刷新 7 天登录态 + 自动签到：见 [`mac/README.md`](../mac/README.md)（`WeChatAuto.app` + `xmh_auto.py` + LaunchAgent，每天 08:20 / 12:20 / 18:20 自动打开星妈会小程序）
+5. 如需自动按需刷新 7 天登录态 + 自动签到：见 [`mac/README.md`](../mac/README.md)（`WeChatAuto.app` + `xmh_auto.py` + LaunchAgent；每天 08:20 / 12:20 / 18:20 检查，只有 token 超过约 5 天才打开星妈会小程序，其余只触发 Surge cron）
 
 Mac 端说明：
 

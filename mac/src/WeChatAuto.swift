@@ -10,6 +10,14 @@ func attr(_ e: AXUIElement, _ name: String) -> AnyObject? {
     var v: AnyObject?
     return AXUIElementCopyAttributeValue(e, name as CFString, &v) == .success ? v : nil
 }
+func asAXUIElement(_ v: AnyObject?) -> AXUIElement? {
+    guard let v = v, CFGetTypeID(v) == AXUIElementGetTypeID() else { return nil }
+    return unsafeBitCast(v, to: AXUIElement.self)
+}
+func asAXValue(_ v: AnyObject?) -> AXValue? {
+    guard let v = v, CFGetTypeID(v) == AXValueGetTypeID() else { return nil }
+    return unsafeBitCast(v, to: AXValue.self)
+}
 func axWindows(_ pid: Int32) -> [AXUIElement] {
     let app = AXUIElementCreateApplication(pid)
     return (attr(app, kAXWindowsAttribute) as? [AXUIElement]) ?? []
@@ -67,18 +75,36 @@ func closeWindow(_ pid: Int32, _ title: String) -> Int32 {
     var closed = 0
     for w in axWindows(pid) {
         let t = (attr(w, kAXTitleAttribute) as? String) ?? ""
-        if t == title, let btn = attr(w, kAXCloseButtonAttribute) {
-            let r = AXUIElementPerformAction(btn as! AXUIElement, kAXPressAction as CFString)
+        if t == title, let btn = asAXUIElement(attr(w, kAXCloseButtonAttribute)) {
+            let r = AXUIElementPerformAction(btn, kAXPressAction as CFString)
             if r == .success { closed += 1 }
         }
     }
     print("closed=\(closed)")
     return closed > 0 ? 0 : 1
 }
+func axWindowList(_ pids: [Int32]) -> [[String: Any]] {
+    var out: [[String: Any]] = []
+    for pid in pids {
+        for w in axWindows(pid) {
+            guard let t = attr(w, kAXTitleAttribute) as? String, !t.isEmpty else { continue }
+            guard let pv = asAXValue(attr(w, kAXPositionAttribute)),
+                  let sv = asAXValue(attr(w, kAXSizeAttribute)) else { continue }
+            var p = CGPoint.zero
+            var s = CGSize.zero
+            guard AXValueGetValue(pv, .cgPoint, &p), AXValueGetValue(sv, .cgSize, &s) else { continue }
+            if s.width <= 0 || s.height <= 0 { continue }
+            out.append(["owner": "微信", "name": t, "id": 0, "pid": Int(pid),
+                        "x": Double(p.x), "y": Double(p.y), "w": Double(s.width), "h": Double(s.height)])
+        }
+    }
+    return out
+}
 func listWindows() -> Int32 {
     let opts: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
     guard let list = CGWindowListCopyWindowInfo(opts, kCGNullWindowID) as? [[String: Any]] else { print("[]"); return 1 }
     var out: [[String: Any]] = []
+    var pids: [Int32] = []
     for w in list {
         let owner = w[kCGWindowOwnerName as String] as? String ?? ""
         let layer = w[kCGWindowLayer as String] as? Int ?? 0
@@ -91,6 +117,22 @@ func listWindows() -> Int32 {
         let x = b["X"] as? Double ?? 0, y = b["Y"] as? Double ?? 0
         let width = b["Width"] as? Double ?? 0, height = b["Height"] as? Double ?? 0
         out.append(["owner": owner, "name": name, "id": num, "pid": pid, "x": x, "y": y, "w": width, "h": height])
+        if pid > 0, !pids.contains(Int32(pid)) { pids.append(Int32(pid)) }
+    }
+    // macOS 未授予「屏幕录制」时 CGWindowName 为空：改用必需的辅助功能 API 读取窗口标题/尺寸，
+    // 否则 pupu/xmh 脚本会误判“找不到微信主窗口”而失败，走不到图标识别降级路径。
+    if out.isEmpty || out.allSatisfy({ (($0["name"] as? String) ?? "").isEmpty }) {
+        if pids.isEmpty {
+            let apps = NSWorkspace.shared.runningApplications.filter {
+                ($0.localizedName ?? "").contains("微信") || ($0.localizedName ?? "").contains("WeChat") ||
+                ($0.bundleIdentifier ?? "").contains("xinWeChat") || ($0.bundleIdentifier ?? "").contains("WeChat")
+            }
+            pids = apps.map { $0.processIdentifier }
+        }
+        let axOut = axWindowList(pids)
+        if !axOut.isEmpty {
+            out = axOut
+        }
     }
     if let data = try? JSONSerialization.data(withJSONObject: out, options: []), let s = String(data: data, encoding: .utf8) {
         print(s)
@@ -103,11 +145,24 @@ func screenshot(_ path: String) -> Int32 {
     Task {
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-            guard let display = content.displays.first else { print("no display"); sem.signal(); return }
-            let filter = SCContentFilter(display: display, excludingWindows: [])
+            let wechat = content.windows.filter { w in
+                guard let app = w.owningApplication else { return false }
+                let an = app.applicationName
+                let bid = app.bundleIdentifier
+                return an.contains("微信") || an.contains("WeChat") || an.contains("Weixin") ||
+                       bid.contains("xinWeChat") || bid.contains("WeChat")
+            }.filter { $0.frame.width > 1 && $0.frame.height > 1 }
+            guard !wechat.isEmpty else { print("no wechat window"); sem.signal(); return }
+            let titled = wechat.filter { ($0.title ?? "") == "微信" }
+            let candidates = titled.isEmpty ? wechat : titled
+            guard let target = candidates.max(by: {
+                $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height
+            }) else { print("no wechat window"); sem.signal(); return }
+            // 只截微信窗口（不再把整块显示器上其它 App 的内容落盘），输出按逻辑点 1x 尺寸。
+            let filter = SCContentFilter(desktopIndependentWindow: target)
             let cfg = SCStreamConfiguration()
-            cfg.width = display.width
-            cfg.height = display.height
+            cfg.width = Int(target.frame.width)
+            cfg.height = Int(target.frame.height)
             cfg.showsCursor = false
             let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg)
             let url = URL(fileURLWithPath: path)

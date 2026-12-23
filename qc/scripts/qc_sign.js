@@ -22,7 +22,7 @@
  *   青瓷维持 = type=cron,cronexp="0 * * * *",script-path=qc_sign.js
  *
  * [MITM]
- *   hostname = %APPEND% api.qingcigame.com, h5.qingcigame.com
+ *   hostname = %APPEND% api.qingcigame.com
  *
  * 【Bark 推送（可选）】
  *   把 Bark App 的推送地址（如 https://api.day.app/xxxxxxxx）写入持久化存储键 bark_url，
@@ -38,6 +38,7 @@
 // app_id 可用 argument 覆盖：argument=app_id=58&page_id=8
 // 不传则沿用最近一次捕获到的游戏（微信里打开哪个就签哪个），最后回落到 39。
 // 常见：39=最强蜗牛 33=提灯与地下城 35=时光旅行社 58/69=仙剑 74=魔卡少女樱
+const VER = '1.0.0';
 const DEFAULT_APP  = '39';
 const DEFAULT_PAGE = '1';
 

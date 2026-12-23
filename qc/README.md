@@ -1,5 +1,7 @@
 # 青瓷游戏每日签到（Surge Mac）
 
+当前版本：**v1.0.0**
+
 青瓷 H5 活动页的自动签到脚本，运行在 macOS 的 **Surge Mac** 环境（增强模式 + MITM）。默认目标是**最强蜗牛（app_id=39）**；在同一台 Mac 的微信里打开过别的青瓷活动页后，会自动跟随到那个游戏，无需改配置。
 
 ## 为什么不能只填账号密码
@@ -40,7 +42,7 @@ https://raw.githubusercontent.com/justin0406/mac-checkin/main/qc/surge/qc-checki
 
 1. 在 Surge Mac（实测 6.6.0）中安装上述模块并启用
 2. 开启 **增强模式（Enhanced Mode / VIF）**，确保微信流量被接管（即使应用不走系统 HTTP 代理）
-3. 开启 **HTTPS 解密（MITM）**，生成/安装 Surge CA，并在「钥匙串访问」中将其设为**始终信任**
+3. 开启 **HTTPS 解密（MITM）**，生成/安装 Surge CA，并在「钥匙串访问」中将其设为**始终信任**（MITM hostname 只需 `api.qingcigame.com`，不包含 H5 页面域名）
 4. 保持 Mac 不休眠（`pmset` 中 `sleep 0`，或使用 `caffeinate`）且 Surge Mac 常驻
 5. 在 Mac 版微信（实测 4.2.1）里打开一次活动页；脚本会自动捕获并写入会话
 

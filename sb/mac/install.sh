@@ -1,19 +1,51 @@
 #!/usr/bin/env bash
-# 安装 macOS 端烧饼论坛每日自动签到（launchd 定时后台打开 Safari，由 Stay 用户脚本完成签到）。
-# 用法：bash mac/install.sh
+# 安装/卸载 macOS 端烧饼论坛每日自动签到（launchd 定时后台打开 Safari，由 Stay 用户脚本完成签到）。
+# 用法：
+#   bash sb/mac/install.sh [--dry-run]
+#   bash sb/mac/install.sh --uninstall [--dry-run]
 set -euo pipefail
 
 MAC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_DIR="$(cd "$MAC_DIR/../.." && pwd)"
 INSTALL_DIR="$HOME/Library/Application Support/SBCheckin"
 LA_DIR="$HOME/Library/LaunchAgents"
 PLIST="$LA_DIR/com.justin.sb-auto.plist"
+LABEL="com.justin.sb-auto"
 PYTHON_BIN="${PYTHON_BIN:-/usr/bin/python3}"
 USER_JS_URL="https://raw.githubusercontent.com/justin0406/mac-checkin/main/sb/sb-auto-signin.user.js"
+UNINSTALL=0
+DRY_RUN="${DRY_RUN:-0}"
+
+# shellcheck source=mac/install_lib.sh
+. "$REPO_DIR/mac/install_lib.sh"
+
+for arg in "$@"; do
+  case "$arg" in
+    --uninstall) UNINSTALL=1 ;;
+    --dry-run) DRY_RUN=1 ;;
+    -h|--help) echo "用法：bash sb/mac/install.sh [--uninstall] [--dry-run]"; exit 0 ;;
+    *) echo "未知参数：$arg（可用：--uninstall / --dry-run）" >&2; exit 1 ;;
+  esac
+done
+
+if [ "$DRY_RUN" = "1" ]; then
+  printf 'dry-run plan: sb uninstall=%d\n' "$UNINSTALL"
+  exit 0
+fi
 
 if [ "$(uname -s)" != "Darwin" ]; then
   echo "仅支持 macOS" >&2
   exit 1
 fi
+
+if [ "$UNINSTALL" = "1" ]; then
+  launchctl bootout "gui/$(id -u)/${LABEL}" 2>/dev/null || true
+  rm -f "$PLIST" "$INSTALL_DIR/sb_auto.py"
+  echo "已卸载烧饼论坛自动签到：已移除 ${PLIST} 与 ${INSTALL_DIR}/sb_auto.py"
+  echo "已保留 ${INSTALL_DIR}/state.json 与 config.json（含 Bark 配置）；不需要可手动删除该目录。"
+  exit 0
+fi
+
 if [ ! -x "$PYTHON_BIN" ]; then
   echo "找不到 Python 解释器：${PYTHON_BIN}（可通过 PYTHON_BIN=... 指定）" >&2
   exit 1
@@ -33,16 +65,20 @@ if [ ! -f "$INSTALL_DIR/config.json" ] && [ -s "$SURGE_BARK" ]; then
 fi
 
 echo "==> 写入 LaunchAgent：$PLIST"
+PYTHON_X=$(xml_escape "$PYTHON_BIN")
+SCRIPT_X=$(xml_escape "$INSTALL_DIR/sb_auto.py")
+OUTLOG_X=$(xml_escape "$HOME/Library/Logs/sb-auto.launchd.log")
+ERRLOG_X=$(xml_escape "$HOME/Library/Logs/sb-auto.launchd.err.log")
 cat > "$PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>Label</key><string>com.justin.sb-auto</string>
+  <key>Label</key><string>${LABEL}</string>
   <key>ProgramArguments</key>
   <array>
-    <string>$PYTHON_BIN</string>
-    <string>$INSTALL_DIR/sb_auto.py</string>
+    <string>${PYTHON_X}</string>
+    <string>${SCRIPT_X}</string>
   </array>
   <key>StartCalendarInterval</key>
   <array>
@@ -56,14 +92,14 @@ cat > "$PLIST" <<EOF
   </array>
   <key>EnvironmentVariables</key>
   <dict><key>PYTHONUNBUFFERED</key><string>1</string></dict>
-  <key>StandardOutPath</key><string>$HOME/Library/Logs/sb-auto.launchd.log</string>
-  <key>StandardErrorPath</key><string>$HOME/Library/Logs/sb-auto.launchd.err.log</string>
+  <key>StandardOutPath</key><string>${OUTLOG_X}</string>
+  <key>StandardErrorPath</key><string>${ERRLOG_X}</string>
   <key>ProcessType</key><string>Background</string>
 </dict>
 </plist>
 EOF
 plutil -lint "$PLIST" >/dev/null
-launchctl bootout "gui/$(id -u)/com.justin.sb-auto" 2>/dev/null || true
+launchctl bootout "gui/$(id -u)/${LABEL}" 2>/dev/null || true
 launchctl bootstrap "gui/$(id -u)" "$PLIST"
 
 cat <<EOF

@@ -2,17 +2,18 @@
 
 烧饼论坛（<https://sb.sb/>）每日自动签到。macOS 的 **launchd** 每天定时在后台新开 Safari 标签页打开 `/checkin/`，由 **Stay** 里的用户脚本 `sb-auto-signin.user.js` 触发站点自身的签到表单与 cap 工作量证明组件完成提交；`sb/mac/sb_auto.py` 再确认页面出现「今日已签到」、关闭烧饼论坛的 Safari 标签页，并通过 **Bark** 推送结果。
 
-当前用户脚本版本：`v2.2.2`
+当前用户脚本版本：`v2.2.3`
 
 ## 目录
 
 ```
 sb/
-├── sb-auto-signin.user.js   Stay 用户脚本：触发站点签到表单 / cap 组件，回查确认（v2.2.2）
+├── sb-auto-signin.user.js   Stay 用户脚本：触发站点签到表单 / cap 组件，回查确认（v2.2.3）
 ├── mac/
 │   ├── sb_auto.py           macOS 自动签到主脚本（launchd 调用）
 │   └── install.sh           安装脚本：复制脚本、写 LaunchAgent、可选导入本机 Surge 的 bark_url
 ├── tests/test_unit.py       单元测试（Bark 地址解析、签到统计解析）
+├── tests/test_userscript.js 用户脚本回归测试（普通浏览不跳转 / 仅 _sbauto= 标记或菜单强制跳转）
 └── README.md
 ```
 
@@ -53,7 +54,7 @@ sb/
 https://raw.githubusercontent.com/justin0406/mac-checkin/main/sb/sb-auto-signin.user.js
 ```
 
-确认脚本「烧饼论坛 自动签到 (CAP 版)」已激活且版本为 **v2.2.2**。此前从 `justin0406/Scripts` 安装的同一脚本也可以直接更新到该版本。
+确认脚本「烧饼论坛 自动签到 (CAP 版)」已激活且版本为 **v2.2.3**。此前从 `justin0406/Scripts` 安装的同一脚本也可以直接更新到该版本。
 
 ### 2. 安装 LaunchAgent
 
@@ -156,7 +157,7 @@ launchctl print "gui/$(id -u)/com.justin.sb-auto" | grep -E 'state|last exit'
 |---|---|
 | 日志 `osascript timeout` / `未找到后台标签页` | 没有授予 `python3` 控制 Safari 的权限：系统设置 → 隐私与安全性 → 自动化 → `python3` → 打开「Safari 浏览器」；或在终端手动 `--force` 运行一次并在弹窗点允许。Safari 需保持运行（`open -g` 会后台启动它） |
 | 日志 `Safari 未登录烧饼论坛（已被重定向到 /login/）` | 在 Safari 里登录一次 `https://sb.sb/`。登录态失效后需要重新登录 |
-| 日志 `等待超时，未确认签到成功` | 依次检查：Stay 中脚本是否开启、版本是否 ≥ v2.2.2、Stay 是否被允许在所有网站运行、网络能否访问 `capjs.net`；再看 Safari 里该页是否停在签到页 |
+| 日志 `等待超时，未确认签到成功` | 依次检查：Stay 中脚本是否开启、版本是否 ≥ v2.2.3、Stay 是否被允许在所有网站运行、网络能否访问 `capjs.net`；再看 Safari 里该页是否停在签到页 |
 | 凌晨 00:00–08:00 运行显示「已签到」/ `--status` 日期像少一天 | 正常：论坛按 UTC 日期（北京时间 08:00）换日，此阶段属于前一天；08:05 之后的定时会按新论坛日签到 |
 | Bark 收不到 | 先 `--test-bark`；日志里 `bark: network error` / `bark: code=...` 表示网络或 key 无效；检查 `config.json` |
 | Safari 没被关闭烧饼标签页，但仍提示签到成功 | 可能是权限只授予了 `osascript` 而不是 `python3`，按第一条处理；或 `config.json` 里 `close_all_tabs` 被设成了 `false` |
@@ -165,10 +166,10 @@ launchctl print "gui/$(id -u)/com.justin.sb-auto" | grep -E 'state|last exit'
 卸载：
 
 ```bash
-launchctl bootout "gui/$(id -u)/com.justin.sb-auto" 2>/dev/null || true
-rm -f ~/Library/LaunchAgents/com.justin.sb-auto.plist
-rm -rf "$HOME/Library/Application Support/SBCheckin"
+bash sb/mac/install.sh --uninstall   # 或 bash mac/install.sh sb --uninstall
 ```
+
+卸载会移除 LaunchAgent 与 `sb_auto.py`，保留 `state.json` / `config.json`（含 Bark 配置）；如要彻底清理，再手动删除 `~/Library/Application Support/SBCheckin`。
 
 ## 限制与风险
 
@@ -179,4 +180,5 @@ rm -rf "$HOME/Library/Application Support/SBCheckin"
 
 ## 更新记录
 
+- **v2.2.3**：普通浏览不再被用户脚本自动跳到 `/checkin/`；只有 URL 带 `_sbauto=` 自动化标记（launchd 脚本打开）或从 Stay 菜单点「立即签到（强制）」才跳转，`/checkin/` 页面仍自动执行签到。许可证统一为 MIT。
 - **v2.2.2**：用户脚本改用 UTC 论坛日作为缓存键，且 `/checkin/` 页面始终以服务端状态为准；新增 macOS launchd 自动签到、签到后关闭烧饼 Safari 标签页、Bark 推送与 CI 单测

@@ -55,24 +55,24 @@
  *   注意：拦截阶段的「凭据已获取」通知为保证零阻塞只发本地通知；其余 cron 结果通知会同步推 Bark。
  */
 
-var VER = "5.10";
-var API = "https://j1.pupuapi.com";
-var TK = "pp_pupu_token";     // Authorization: Bearer ...
-var GK = "pp_pupu_gid";       // 活动 task_group_id
-var HK = "pp_pupu_ctx";       // JSON: {storeid, cityzip, placeid, suid, userid, version, ua}
-var KD = "pp_done";           // 值 = 完成日期（本地日期串）——仅当服务端确认全部任务今日已完成时才写入
-var KT = "pp_done_tasks";     // 值 = "日期|taskId1,taskId2"（今日已通知完成的任务，通知去重用）
-var KW = "pp_warn";           // 值 = 已提醒日期（登录态类，每天一条）
-var KC = "pp_cred";           // 值 = 已通知日期（抓到新凭据，每天一条）
-var KF = "pp_fail";           // 值 = 已通知日期（打卡失败，每天一条）
-var KB = "bark_url";          // Bark 推送地址（共享配置键，青瓷脚本同用；不写入/清理）
-var UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 27_0_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 MicroMessenger/8.0.79(0x18004f26) NetType/WIFI Language/zh_CN miniProgram/wxAPPID_PLACEHOLDER";
-var ARG = (typeof $argument !== "undefined" && $argument) ? String($argument) : "";
+const VER = "5.11";
+const API = "https://j1.pupuapi.com";
+const TK = "pp_pupu_token";     // Authorization: Bearer ...
+const GK = "pp_pupu_gid";       // 活动 task_group_id
+const HK = "pp_pupu_ctx";       // JSON: {storeid, cityzip, placeid, suid, userid, version, ua}
+const KD = "pp_done";           // 值 = 完成日期（本地日期串）——仅当服务端确认全部任务今日已完成时才写入
+const KT = "pp_done_tasks";     // 值 = "日期|taskId1,taskId2"（今日已通知完成的任务，通知去重用）
+const KW = "pp_warn";           // 值 = 已提醒日期（登录态类，每天一条）
+const KC = "pp_cred";           // 值 = 已通知日期（抓到新凭据，每天一条）
+const KF = "pp_fail";           // 值 = 已通知日期（打卡失败，每天一条）
+const KB = "bark_url";          // Bark 推送地址（共享配置键，青瓷脚本同用；不写入/清理）
+const UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 27_0_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 MicroMessenger/8.0.79(0x18004f26) NetType/WIFI Language/zh_CN miniProgram/wxAPPID_PLACEHOLDER";
+const ARG = (typeof $argument !== "undefined" && $argument) ? String($argument) : "";
 
 function log(m) { try { console.log("[pupu_signin v" + VER + "] " + m); } catch (e) {} }
 function rd(k) { try { return $persistentStore.read(k); } catch (e) { return null; } }
 function wr(k, v) { try { $persistentStore.write(String(v), k); } catch (e) {} }
-function today() { var d = new Date(); return d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate(); }
+function today() { let d = new Date(); return d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate(); }
 function seenToday(k) { return rd(k) === today(); }
 function markToday(k) { wr(k, today()); }
 
@@ -80,28 +80,28 @@ function markToday(k) { wr(k, today()); }
 // 同一任务在「刚打完但列表还没翻状态」的窗口里会被再 POST 一次（返回"已完成"），
 // 没有按任务去重就会重复弹通知
 function seenTaskDone(id) {
-  var v = (rd(KT) || "").split("|");
+  let v = (rd(KT) || "").split("|");
   if (v[0] !== today()) return false;
   return ("|" + (v[1] || "") + "|").indexOf("|" + id + "|") >= 0;
 }
 function markTaskDone(id) {
-  var t = today();
-  var v = (rd(KT) || "").split("|");
-  var ids = (v[0] === t && v[1]) ? v[1].split(",").filter(Boolean) : [];
+  let t = today();
+  let v = (rd(KT) || "").split("|");
+  let ids = (v[0] === t && v[1]) ? v[1].split(",").filter(Boolean) : [];
   if (ids.indexOf(String(id)) < 0) ids.push(String(id));
   wr(KT, t + "|" + ids.join(","));
 }
 // 今天是否已经发过任务级通知（打卡成功 / 任务已完成）
 function hasTaskNotifyToday() {
-  var v = (rd(KT) || "").split("|");
+  let v = (rd(KT) || "").split("|");
   return v[0] === today() && !!(v[1] || "");
 }
 
 // 日志只记字段存在性，不输出 token / 用户标识 / 完整上下文
 function ctxBrief(ctx) {
-  var ks = ["storeid", "cityzip", "placeid", "placezip", "suid", "userid", "version", "ua"];
-  var out = [];
-  for (var i = 0; i < ks.length; i++) out.push(ks[i] + (ctx[ks[i]] ? "=ok" : "=-"));
+  let ks = ["storeid", "cityzip", "placeid", "placezip", "suid", "userid", "version", "ua"];
+  let out = [];
+  for (let i = 0; i < ks.length; i++) out.push(ks[i] + (ctx[ks[i]] ? "=ok" : "=-"));
   return out.join(" ");
 }
 function notify(t, b) {
@@ -111,38 +111,38 @@ function notify(t, b) {
   if (typeof $request === "undefined") barkNotify(t, b);
 }
 function parse(s) { try { return JSON.parse(s); } catch (e) { return {}; } }
-function once(fn) { var c = false; return function () { if (c) return; c = true; fn(); }; }
+function once(fn) { let c = false; return function () { if (c) return; c = true; fn(); }; }
 
 // ---------------- Bark 推送（可选，与青瓷签到共用 bark_url 配置） ----------------
 // 支持三种配置形态：完整推送地址（官方/自托管，带子路径）、Bark device key（默认 api.day.app）、空（关闭）。
 function parseBark(raw) {
-  var s = String(raw || "").replace(/^\s+|\s+$/g, "");
+  let s = String(raw || "").replace(/^\s+|\s+$/g, "");
   if (!s) return null;
-  var m = /^(https?:\/\/.+?)\/([^\/?#]+)\/?$/.exec(s);
+  let m = /^(https?:\/\/.+?)\/([^\/?#]+)\/?$/.exec(s);
   if (m) return { server: m[1].replace(/\/+$/, ""), key: m[2] };
   if (/^https?:\/\//i.test(s)) return null;
   if (/^[A-Za-z0-9_-]+$/.test(s)) return { server: "https://api.day.app", key: s };
   return null;
 }
 function barkConfig() {
-  var arg = "";
-  var m = /(?:^|[&?])bark=([^&\s]+)/.exec(ARG);
+  let arg = "";
+  let m = /(?:^|[&?])bark=([^&\s]+)/.exec(ARG);
   if (m) { try { arg = decodeURIComponent(m[1]); } catch (e) { arg = m[1]; } }
   return parseBark(arg || rd(KB));
 }
 // cron 模式下等待未完成的 Bark 请求再 $done；拦截模式不调 Bark（保持零阻塞）
-var pendingBark = 0;
-var barkFinish = null;
+let pendingBark = 0;
+let barkFinish = null;
 function maybeFinishBark() {
   if (pendingBark <= 0 && barkFinish) {
-    var fn = barkFinish; barkFinish = null; fn();
+    let fn = barkFinish; barkFinish = null; fn();
   }
 }
 function barkNotify(t, b) {
-  var cfg = barkConfig();
+  let cfg = barkConfig();
   if (!cfg) return;
   pendingBark++;
-  var settled = false;
+  let settled = false;
   function doneOnce() { if (settled) return; settled = true; pendingBark--; maybeFinishBark(); }
   try {
     $httpClient.post({
@@ -152,7 +152,7 @@ function barkNotify(t, b) {
     }, function (err, resp, data) {
       if (err) log("bark: network error");
       else {
-        var j = parse(data);
+        let j = parse(data);
         if (j && j.code !== undefined && Number(j.code) !== 200) log("bark: code=" + j.code);
       }
       doneOnce();
@@ -162,24 +162,24 @@ function barkNotify(t, b) {
 }
 
 function hdr(name) {
-  var h = (typeof $request !== "undefined" && $request.headers) || {};
-  var low = name.toLowerCase();
-  for (var k in h) { if (k.toLowerCase() === low) return h[k]; }
+  let h = (typeof $request !== "undefined" && $request.headers) || {};
+  let low = name.toLowerCase();
+  for (let k in h) { if (k.toLowerCase() === low) return h[k]; }
   return null;
 }
 
 function call(method, url, headers, body, cb) {
-  var opts = { url: url, headers: headers || {} };
+  let opts = { url: url, headers: headers || {} };
   if (body !== undefined && body !== null) opts.body = body;
   try { $httpClient[method.toLowerCase()](opts, function (e, r, d) { cb(e, r, d); }); }
   catch (e) { cb(e, null, null); }
 }
 
 // base64 解码（部分运行时没有 atob，自带一份兜底）
-var B64C = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=";
+const B64C = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=";
 function b64decode(s) {
   try { if (typeof atob === "function") return atob(s); } catch (e) {}
-  var out = "", i = 0, b1, b2, b3, b4;
+  let out = "", i = 0, b1, b2, b3, b4;
   s = String(s).replace(/[^A-Za-z0-9+/=]/g, "");
   while (i < s.length) {
     b1 = B64C.indexOf(s.charAt(i++));
@@ -198,19 +198,19 @@ function b64decode(s) {
 function tokenInfo(token) {
   if (!token) return { valid: false, left: 0 };
   try {
-    var p = String(token).replace(/^Bearer\s+/i, "").split(".")[1];
+    let p = String(token).replace(/^Bearer\s+/i, "").split(".")[1];
     if (!p) return { valid: true, left: -1 };
     p = p.replace(/-/g, "+").replace(/_/g, "/");
-    var pad = p.length % 4; if (pad) p += new Array(5 - pad).join("=");
-    var obj = JSON.parse(b64decode(p));
+    let pad = p.length % 4; if (pad) p += new Array(5 - pad).join("=");
+    let obj = JSON.parse(b64decode(p));
     if (!obj.exp) return { valid: true, left: -1 };
-    var left = Math.round((obj.exp * 1000 - Date.now()) / 60000);
+    let left = Math.round((obj.exp * 1000 - Date.now()) / 60000);
     return { valid: left > 0, left: left };
   } catch (e) { log("jwt decode fail: " + e); return { valid: true, left: -1 }; }
 }
 
 function saveCtx() {
-  var c = {
+  let c = {
     storeid: hdr("pp_storeid") || hdr("pp-storeid"),
     cityzip: hdr("pp-cityzip") || hdr("pp_cityzip"),
     placeid: hdr("pp-placeid") || hdr("pp_placeid"),
@@ -221,9 +221,9 @@ function saveCtx() {
     // 小程序真实 UA：服务端已开始按头校验（位置头即先例），跟随真实值而非硬编码
     ua: hdr("user-agent")
   };
-  var old = parse(rd(HK) || "{}");
-  var merged = {};
-  for (var k in c) { merged[k] = c[k] || old[k] || ""; }
+  let old = parse(rd(HK) || "{}");
+  let merged = {};
+  for (let k in c) { merged[k] = c[k] || old[k] || ""; }
   // 本次请求带位置头：位置组（storeid/cityzip/placeid/placezip）整体采用本次快照，
   // 避免换城/换店后新请求只带部分头时残留旧门店字段、打到旧门店
   if (c.storeid || c.cityzip || c.placeid) {
@@ -237,7 +237,7 @@ function saveCtx() {
 }
 
 function buildHeaders(ctx, token) {
-  var H = { "authorization": token, "user-agent": ctx.ua || UA, "x-pupu-auto": "1" };
+  let H = { "authorization": token, "user-agent": ctx.ua || UA, "x-pupu-auto": "1" };
   // 关键：新版 GET 必须有位置头之一
   if (ctx.storeid) H["pp_storeid"] = ctx.storeid;
   if (ctx.cityzip) H["pp-cityzip"] = ctx.cityzip;
@@ -265,9 +265,9 @@ function fail(msg) {
 }
 
 function signin(finish) {
-  var token = rd(TK);
-  var gid = rd(GK);
-  var ctx = parse(rd(HK) || "{}");
+  let token = rd(TK);
+  let gid = rd(GK);
+  let ctx = parse(rd(HK) || "{}");
 
   log("signin token=" + (token ? "ok(len=" + String(token).length + ")" : "MISSING") +
       " gid=" + (gid ? "ok" : "MISSING") + " ctx[" + ctxBrief(ctx) + "]");
@@ -283,8 +283,8 @@ function signin(finish) {
     finish(); return;
   }
 
-  var ti = tokenInfo(token);
-  var label = ti.left === -1 ? "no-exp-claim" : (ti.valid ? ("ok, " + ti.left + " min left") : ("EXPIRED " + (-ti.left) + " min ago"));
+  let ti = tokenInfo(token);
+  let label = ti.left === -1 ? "no-exp-claim" : (ti.valid ? ("ok, " + ti.left + " min left") : ("EXPIRED " + (-ti.left) + " min ago"));
   log("token " + label);
   if (!ti.valid) {
     // 静默：token 约 2h 寿命且只能由小程序桥刷新，每天推「请打开小程序」只是噪音。
@@ -293,12 +293,12 @@ function signin(finish) {
     finish(); return;
   }
 
-  var H = buildHeaders(ctx, token);
+  let H = buildHeaders(ctx, token);
 
   call("get", API + "/client/game/task_system/user_tasks/task_groups/" + gid, H, null, function (err, resp, data) {
     if (err) { log("GET failed: " + err); fail("网络错误: " + err); finish(); return; }
 
-    var j = parse(data);
+    let j = parse(data);
     log("GET errcode=" + j.errcode + (j.errcode ? " errmsg=" + j.errmsg : ""));
     if (j.errcode === 403) { remind("登录已过期，打开一次朴朴小程序即可恢复"); finish(); return; }
     if (j.errcode !== 0) {
@@ -307,18 +307,18 @@ function signin(finish) {
       finish(); return;
     }
 
-    var d = j.data || {};
+    let d = j.data || {};
     log("group=" + d.task_group_name + " rule=" + d.task_rule_type + " end=" + d.end_time);
     // end_time 可能是秒级或毫秒级时间戳：归一化后再比较；解析不了就当未结束，
     // 交给下面的任务列表判断兜底（秒级误判会导致当天所有打卡静默跳过）
-    var end = Number(d.end_time);
+    let end = Number(d.end_time);
     if (Number.isFinite(end) && end > 0) {
       if (Date.now() > (end < 1e12 ? end * 1000 : end)) { log("activity ended"); finish(); return; }
     }
 
-    var all = d.tasks || [];
-    var todo = all.filter(function (t) { return t.task_status === 0 && !t.check_in_lock; });
-    var doneCnt = all.filter(function (t) { return t.task_status === 30; }).length;
+    let all = d.tasks || [];
+    let todo = all.filter(function (t) { return t.task_status === 0 && !t.check_in_lock; });
+    let doneCnt = all.filter(function (t) { return t.task_status === 30; }).length;
     log("tasks=" + all.length + " done=" + doneCnt + " todo=" + todo.length + " :: " + all.map(function (t) {
       return (t.task_name || "").replace("累计打卡", "D") + "[s=" + t.task_status + ",l=" + t.check_in_lock + "]";
     }).join(" "));
@@ -328,7 +328,7 @@ function signin(finish) {
       //   task_status === 30  → 已完成
       //   check_in_lock 为真  → 今日已打过被锁定（对应「一天只能打卡一次」）
       // 之前「无待打就写 KD」会漏打稍后解锁/稍后才到日期的任务
-      var allDoneToday = all.length > 0 && all.every(function (t) {
+      let allDoneToday = all.length > 0 && all.every(function (t) {
         return t.task_status === 30 || t.check_in_lock;
       });
       if (allDoneToday) {
@@ -351,24 +351,24 @@ function signin(finish) {
       finish(); return;
     }
 
-    var path = d.task_rule_type === 20 ? "cumulative_clock" : "clock";
-    var i = 0;
+    let path = d.task_rule_type === 20 ? "cumulative_clock" : "clock";
+    let i = 0;
     (function next() {
       if (i >= todo.length) { finish(); return; }
-      var t = todo[i++];
-      var url = API + "/client/game/task_system/user_tasks/task/" + gid + "/" + t.task_id + "/" + path;
+      let t = todo[i++];
+      let url = API + "/client/game/task_system/user_tasks/task/" + gid + "/" + t.task_id + "/" + path;
       log("POST " + url);
       call("post", url, H, null, function (e2, r2, d2) {
         if (e2) { log("clock fail: " + e2); fail("网络错误: " + e2); next(); return; }
-        var cj = parse(d2);
+        let cj = parse(d2);
         log("clock errcode=" + cj.errcode + (cj.errcode ? " errmsg=" + cj.errmsg : ""));
 
         if (cj.errcode === 0) {
-          var rt = (cj.data && cj.data.receive_reward_type) || 0;
+          let rt = (cj.data && cj.data.receive_reward_type) || 0;
           if (t.take_in_way && t.take_in_way !== 10) {
             // 该分支（take_in_way=20/30 需手动领奖）未实测；失败只记日志，不影响打卡结果
             call("put", API + "/client/game/task_system/user_tasks/task/" + t.task_id + "/reward", H, "{}", function (e3, r3, d3) {
-              var rj = parse(d3);
+              let rj = parse(d3);
               log("reward " + (e3 ? "fail: " + e3 : "errcode=" + (rj && rj.errcode !== undefined ? rj.errcode : "?")));
             });
           }
@@ -406,23 +406,23 @@ function signin(finish) {
       // 重要：早期版本在这里同步完成 GET+POST，会拖慢页面请求导致前端报
       //      "活动太火爆啦～请稍后再试"（前端 catch 分支的兜底文案）。
       //      现在改为零阻塞：抓完凭据马上 $done({})，打卡交给 cron。
-      var method = String($request.method || "GET").toUpperCase();
+      let method = String($request.method || "GET").toUpperCase();
       if (method === "OPTIONS" || method === "HEAD") { $done({}); return; }
 
       if (hdr("x-pupu-auto")) { $done({}); return; }
 
-      var url = $request.url || "";
+      let url = $request.url || "";
       log(method + " " + url.substring(0, 90));
 
-      var auth = hdr("authorization");
-      var tokChanged = false;
+      let auth = hdr("authorization");
+      let tokChanged = false;
       if (auth) {
-        var oldTok = rd(TK);
+        let oldTok = rd(TK);
         if (oldTok !== auth) { wr(TK, auth); tokChanged = true; }
       }
       saveCtx();
 
-      var m = url.match(/task_groups\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i);
+      let m = url.match(/task_groups\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i);
       if (m && !/\/(preview|more_task)/.test(url)) { wr(GK, m[1]); log("gid=" + m[1]); }
 
       // 首次抓到新凭据时通知一次（每天一条）：$done 之后脚本随时可能被回收，
@@ -441,12 +441,12 @@ function signin(finish) {
     // ============ cron 模式：完整打卡逻辑 ============
     log("cron fire");
     if (seenToday(KD)) { log("done today"); $done({}); return; }
-    var finish = once(function () {
+    let finish = once(function () {
       if (pendingBark <= 0) { $done({}); return; }
       barkFinish = function () { $done({}); };
       // 兜底：Bark 9 秒内仍未全部回调也必须结束（模块/插件 cron 需设置 timeout>=20）
       setTimeout(function () {
-        var fn = barkFinish; barkFinish = null;
+        let fn = barkFinish; barkFinish = null;
         if (fn) fn();
       }, 9000);
     });

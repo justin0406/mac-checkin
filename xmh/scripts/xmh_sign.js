@@ -31,6 +31,7 @@
  *   未配置则只发本地通知。星妈会所有 cron 结果通知都会同步推 Bark。
  ************************************************************/
 
+const VER = '1.0.0';
 const BASE = 'https://momclub.feihe.com';
 const REFERER_FALLBACK = 'https://servicewechat.com/';
 const UA_FALLBACK = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 ' +

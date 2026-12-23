@@ -6,43 +6,58 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
 
       - name: 敏感信息静态检查
         run: |
           set -euo pipefail
-          # 禁止把真实微信小程序 AppID / Bark 设备地址（含长 key）/ 真实凭证写进仓库；
+          # 禁止真实微信 AppID / Bark 设备地址 / JWT / 真实 PHPSESSID / Surge http-api key 入库；
           # 测试与文档一律使用占位符或明显假值（如 wxAPPID_PLACEHOLDER、KeyPupu123）。
-          if grep -rnE 'wx[0-9a-f]{16}|api\.day\.app/[A-Za-z0-9_-]{20,}' --exclude-dir=.git .; then
-            echo "发现疑似真实微信 AppID / Bark 设备密钥，请改用占位符" >&2
+          if grep -rnE 'wx[0-9a-f]{16}|api\.day\.app/[A-Za-z0-9_-]{20,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|PHPSESSID=[A-Za-z0-9]{20,}|^[[:space:]]*http-api[[:space:]]*=[[:space:]]*[A-Za-z0-9+/=_-]{16,}@' --exclude-dir=.git .; then
+            echo "发现疑似真实凭据 / AppID / Bark key / JWT / http-api key，请改用占位符" >&2
             exit 1
           fi
 
       - name: 语法检查
         run: |
+          set -euo pipefail
           node --check pupu/scripts/pupu_signin.js
           node --check xmh/scripts/xmh_sign.js
           node --check qc/scripts/qc_sign.js
           node --check sb/sb-auto-signin.user.js
-          python3 -m py_compile mac/pupu_auto.py mac/xmh_auto.py sb/mac/sb_auto.py
+          node --check mac/tests/test_bark_consistency.js
+          node --check sb/tests/test_userscript.js
+          python3 -m py_compile mac/pupu_auto.py mac/xmh_auto.py mac/wechat_common.py mac/watchdog.py sb/mac/sb_auto.py
           bash -n mac/install.sh
+          bash -n mac/install_lib.sh
           bash -n sb/mac/install.sh
+          bash -n mac/tests/test_install.sh
 
       - name: 行为测试（vm 假服务端）
         run: |
+          set -euo pipefail
           node pupu/tests/harness.js pupu/scripts/pupu_signin.js
           node xmh/tests/harness.js xmh/scripts/xmh_sign.js
           node qc/tests/harness.js qc/scripts/qc_sign.js
+          node sb/tests/test_userscript.js
+          node mac/tests/test_bark_consistency.js
           python3 sb/tests/test_unit.py
+          python3 mac/tests/test_contracts.py
+          python3 mac/tests/test_wechat_common.py
+          python3 mac/tests/test_watchdog.py
+          python3 mac/tests/test_versions.py
+          bash mac/tests/test_install.sh
 
       - name: Surge Mac 模块静态检查（朴朴 / 星妈会 / 青瓷）
         run: |
@@ -63,26 +78,16 @@ jobs:
           ! grep -q '^#!system=ios' xmh/surge/xmh-checkin.sgmodule
           grep -Eq '^hostname = %APPEND% momclub\.feihe\.com' xmh/surge/xmh-checkin.sgmodule
           grep -q 'mac-checkin/main/xmh/scripts/xmh_sign.js' xmh/surge/xmh-checkin.sgmodule
-          # 青瓷
+          # 青瓷：脚本只消费 api.qingcigame.com，MITM 不应扩大到 h5 页面域名
           grep -q '^\[Script\]' qc/surge/qc-checkin.sgmodule
           grep -Eq 'type=cron, *cronexp="' qc/surge/qc-checkin.sgmodule
           ! grep -Eq 'type=cron, *cron=' qc/surge/qc-checkin.sgmodule
           ! grep -q '^#!system=ios' qc/surge/qc-checkin.sgmodule
-          grep -q 'hostname = %APPEND% api\.qingcigame\.com, h5\.qingcigame\.com' qc/surge/qc-checkin.sgmodule
+          grep -q '^hostname = %APPEND% api\.qingcigame\.com$' qc/surge/qc-checkin.sgmodule
+          ! grep -q 'h5\.qingcigame\.com' qc/surge/qc-checkin.sgmodule
           grep -q 'mac-checkin/main/qc/scripts/qc_sign.js' qc/surge/qc-checkin.sgmodule
           ! grep -q 'wake-system' qc/surge/qc-checkin.sgmodule
           ! test -e qc/loon
-
-      - name: 朴朴版本一致性（脚本 VER / Surge #!name / README）
-        run: |
-          set -euo pipefail
-          norm() { printf '%s' "$1" | sed 's/^v//'; }
-          v_js=$(node -e 'console.log(require("fs").readFileSync("pupu/scripts/pupu_signin.js","utf8").match(/var VER = "([^"]+)"/)[1])')
-          v_surge=$(grep -m1 '^#!name=' pupu/surge/pupu_signin.sgmodule | grep -oE 'v[0-9.]+$')
-          v_readme=$(grep -m1 '当前版本' pupu/README.md | grep -oE 'v[0-9.]+' || true)
-          echo "js=$v_js surge=$v_surge readme=$v_readme"
-          [[ -n "$v_readme" ]]
-          [[ "$(norm "$v_js")" == "$(norm "$v_surge")" && "$(norm "$v_js")" == "$(norm "$v_readme")" ]]
 
       - name: macOS 辅助工具与烧饼论坛脚本静态检查
         run: |
@@ -91,12 +96,25 @@ jobs:
           test -f mac/assets/xmh_icon.png
           test -f mac/README.md
           test -f README.md
+          test -f mac/wechat_common.py
+          test -f mac/watchdog.py
+          test -f mac/install_lib.sh
+          # 微信自动化：公共模块、安全临时截图、窗口级 SCK 截图、AX 窗口兜底
+          grep -q 'wechat_common.py' mac/install.sh
+          grep -q 'mkdir -p\|mkstemp\|new_shot_path' mac/wechat_common.py
+          grep -q 'mkstemp' mac/wechat_common.py
+          grep -q 'SCContentFilter(desktopIndependentWindow' mac/src/WeChatAuto.swift
+          grep -q 'axWindowList' mac/src/WeChatAuto.swift
+          grep -q 'xml_escape' mac/install.sh
+          grep -q 'wechat_common.py' mac/install.sh
           # 烧饼论坛：Stay 用户脚本地址与 LaunchAgent 名称
           grep -q 'mac-checkin/main/sb/sb-auto-signin.user.js' sb/mac/install.sh
           grep -q 'mac-checkin/main/sb/sb-auto-signin.user.js' sb/sb-auto-signin.user.js
           grep -q 'com.justin.sb-auto' sb/mac/install.sh
           grep -q 'StartCalendarInterval' sb/mac/install.sh
           grep -q 'plutil -lint' sb/mac/install.sh
-          # 根安装脚本支持 4 个范围
-          grep -q 'pupu|xmh|sb|all' mac/install.sh
+          # 根安装脚本支持范围、巡检与卸载
+          grep -q 'pupu|xmh|sb|watchdog|all' mac/install.sh
+          grep -q 'com.justin.checkin-watchdog' mac/install.sh
+          grep -q -- '--uninstall' mac/install.sh
           grep -q 'sb/mac/install.sh' mac/install.sh

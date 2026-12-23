@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         烧饼论坛 自动签到 (CAP 版)
 // @namespace    https://sb.sb/
-// @version      2.2.2
+// @version      2.2.3
 // @description  在 Safari 打开烧饼论坛时自动完成 /checkin/ 每日签到（cap 工作量证明由站点自身组件完成）。
 // @match        *://sb.sb/*
 // @updateURL    https://raw.githubusercontent.com/justin0406/mac-checkin/main/sb/sb-auto-signin.user.js
@@ -10,7 +10,7 @@
 // @grant        GM_setValue
 // @grant        GM_registerMenuCommand
 // @run-at       document-idle
-// @license      GPL-3.0
+// @license      MIT
 // ==/UserScript==
 
 /*
@@ -29,8 +29,10 @@
     'use strict';
 
     const LOG = '[SB-CAP]';
+    const SCRIPT_VERSION = '2.2.3';
     const CHECKIN_URL = '/checkin/';
     const HOME_URL = '/';
+    const AUTO_MARKER = '_sbauto=';
     const KEY_LAST = 'sbCapLastSignin';
     const KEY_NAV = 'sbCapAutoNav';
     const VERIFY_TRIES = 14;
@@ -269,6 +271,10 @@
 
     /* ---------- 主流程 ---------- */
     const isSigninPath = () => /^\/(checkin|signin)\/?$/.test(location.pathname);
+    // 只在 launchd 脚本生成的带 _sbauto= 标记的 URL 上自动跳转，避免劫持用户正常浏览。
+    const hasAutoMarker = () => {
+        try { return (location.search || '').indexOf(AUTO_MARKER) >= 0; } catch (e) { return false; }
+    };
 
     async function run(auto = false, force = false) {
         if (busy) return;
@@ -292,6 +298,12 @@
                 return;
             }
 
+            // 普通浏览不自动跳转：只有带自动化标记（sb_auto.py 打开的标签）或菜单强制时才去签到页。
+            if (!force && !hasAutoMarker()) {
+                log('非自动化入口，不跳转');
+                return;
+            }
+
             // 刚签到完被送回首页时不要再跳，避免来回弹
             if (document.referrer && document.referrer.includes('/checkin')) {
                 log('刚从签到页返回，停止');
@@ -299,8 +311,9 @@
             }
 
             // 其它页面：直接去签到页，不做网络探测（fetch 被拦时会静默失败）
-            log('进入签到页', CHECKIN_URL);
-            location.assign(CHECKIN_URL);
+            const target = CHECKIN_URL + (hasAutoMarker() ? (location.search || '') : '');
+            log('进入签到页', target);
+            location.assign(target);
         } catch (e) {
             warn('主流程异常', e);
         } finally {
@@ -334,7 +347,7 @@
 
     /* ---------- 启动 ---------- */
     const kick = () => {
-        log('v2.2.1 loaded', location.href, 'signedToday=', pageSigned());
+        log('v' + SCRIPT_VERSION + ' loaded', location.href, 'signedToday=', pageSigned());
         setTimeout(() => run(true), 1200);
         watchRoute();
     };

@@ -3,3 +3,5 @@ node_modules/
 *.har
 *.log
 .env
+__pycache__/
+*.pyc
