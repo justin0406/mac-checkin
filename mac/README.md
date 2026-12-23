@@ -1,11 +1,16 @@
-# macOS 全自动工具（朴朴 + 星妈会共用）
+# macOS 自动化工具（mac-checkin 共用）
 
-本目录用 macOS 的 **辅助功能 + 截图识别 + launchd** 在每天固定时间自动打开 Mac 微信里的微信小程序，让 Surge 脚本抓到新 token 并完成签到。两个项目共用同一个辅助 App `/Applications/WeChatAuto.app` 和同一套权限。
+本仓库的 4 个任务都跑在常驻的 macOS 上：
+
+- **朴朴 / 星妈会**：本目录用 **辅助功能 + 截图识别 + launchd** 自动打开 Mac 微信里的对应小程序刷新 token，共用 `/Applications/WeChatAuto.app` 和同一套权限
+- **烧饼论坛**：位于 [`../sb/`](../sb/)（Safari + Stay 用户脚本 + launchd），本目录的 `install.sh` 可一并调用其安装脚本
+- **青瓷**：由 Surge Mac cron 每小时自动维持（见 [`../qc/`](../qc/)），无需 launchd；掉会话时需在微信里手动重开活动页
 
 | 项目 | 每天自动打开的原因 | LaunchAgent | 日志 |
 |---|---|---|---|
 | 朴朴社群打卡（`pupu/`） | token 约 2 小时过期，只能由小程序运行时重新登录刷新 | `com.justin.pupu-auto`，每天 08:00 / 09:00 / 10:00 / 12:00 / 15:00 / 18:00 / 21:00（当天已打卡跳过） | `~/Library/Logs/wechat-auto.log` |
 | 星妈会签到（`xmh/`） | 登录态约 7 天过期（`expiresIn=604800`），打开小程序时 `POST /capis/social/ma` 换新 token | `com.justin.xmh-auto`，每天 08:20 / 12:20 / 18:20（token 今日已刷新则跳过 UI，只触发 Surge 签到检查） | `~/Library/Logs/wechat-xmh-auto.log` |
+| 烧饼论坛（`sb/`） | Safari 登录态（Stay 用户脚本触发站点签到） | `com.justin.sb-auto`，每天 08:05 / 09:05 / 10:05 / 12:05 / 15:05 / 18:05 / 21:05（论坛日已成功跳过） | `~/Library/Logs/sb-auto.log` |
 
 > 已在 macOS 27.2.1（arm64）+ 微信 4.2.1（WeChatAppEx 2.5.9.26380）+ Surge Mac 6.6.0 上实测通过。签到脚本本身在仓库根目录的 `pupu/scripts/pupu_signin.js` 与 `xmh/scripts/xmh_sign.js`；本目录只负责“定时喂新 token”。
 
@@ -20,9 +25,10 @@
 ## 安装
 
 ```bash
-bash mac/install.sh            # 安装/更新朴朴 + 星妈会（共用 WeChatAuto.app）
+bash mac/install.sh            # 安装/更新朴朴 + 星妈会 + 烧饼论坛（共用 WeChatAuto.app）
 bash mac/install.sh pupu       # 只安装/更新朴朴
 bash mac/install.sh xmh        # 只安装/更新星妈会
+bash mac/install.sh sb         # 只安装/更新烧饼论坛（调用 sb/mac/install.sh）
 bash mac/install.sh all --rebuild   # 强制重编译 WeChatAuto.app（会重置权限，慎用）
 ```
 
@@ -30,7 +36,7 @@ bash mac/install.sh all --rebuild   # 强制重编译 WeChatAuto.app（会重置
 
 1. 把辅助 App 编译并安装到 `/Applications/WeChatAuto.app`（**已存在则跳过**，不重编译不重签，避免 TCC 权限丢失）
 2. 把 `pupu_auto.py` / `xmh_auto.py` / `xmh_icon.png` 复制到 `~/Library/Application Support/WeChatAuto/`
-3. 按范围写入并加载 `~/Library/LaunchAgents/com.justin.pupu-auto.plist`、`com.justin.xmh-auto.plist`
+3. 按范围写入并加载 `~/Library/LaunchAgents/com.justin.pupu-auto.plist`、`com.justin.xmh-auto.plist`；含 `sb` 时调用 `sb/mac/install.sh` 加载 `com.justin.sb-auto.plist` 并复用共享 `bark_url`
 
 安装后**必须手动授权**（系统不允许脚本代替用户授予）：
 

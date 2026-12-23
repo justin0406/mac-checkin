@@ -1,79 +1,76 @@
-# 微信小程序自动签到合集（朴朴 / 星妈会）
+# mac-checkin — macOS 自动化签到任务合集
 
-本仓库收录通过 **Surge / Loon 脚本 + 微信小程序真实登录态** 实现的微信小程序自动签到项目，二者共用 **Bark 推送配置** 与 **macOS 全自动工具**。
+本仓库收录**在本机 macOS（常驻 Mac mini）上运行的自动化签到任务**：常驻 Mac + Surge Mac / launchd / Safari+Stay + 共享 Bark 推送。每个任务一个子目录，自包含脚本、规则/模块、测试与说明；共享的 macOS 工具与约定放在 [`mac/`](mac/)。
 
-| 项目 | 目录 | 说明 | 登录态寿命 | Surge 模块地址 |
-|---|---|---|---|---|
-| 朴朴社群打卡 | [`pupu/`](pupu/) | 朴朴超市小程序「社群打卡领福利」每日打卡 | token ≈ 2 小时（只能由小程序运行时刷新） | `https://raw.githubusercontent.com/justin0406/miniapp-checkin/main/pupu/surge/pupu_signin.sgmodule` |
-| 星妈会签到 | [`xmh/`](xmh/) | 星妈会（飞鹤）小程序「积分」页每日签到 | accessToken ≈ 7 天（打开小程序时 `social/ma` 刷新） | `https://raw.githubusercontent.com/justin0406/miniapp-checkin/main/xmh/surge/xmh-checkin.sgmodule` |
+| 任务 | 目录 | 登录态来源 | 自动化执行方式 | 登录态寿命 | 入口 |
+|---|---|---|---|---|---|
+| 朴朴社群打卡 | [`pupu/`](pupu/) | 微信小程序（Surge MITM 捕获 `authorization`） | Surge cron 每 10 分钟 + `WeChatAuto` 每天自动开小程序刷新 token | token ≈ 2 小时 | [Surge 模块](https://raw.githubusercontent.com/justin0406/mac-checkin/main/pupu/surge/pupu_signin.sgmodule) · [README](pupu/README.md) |
+| 星妈会签到 | [`xmh/`](xmh/) | 微信小程序（Surge MITM 捕获 `authorization`） | Surge cron 每 30 分钟 + `WeChatAuto` 每天自动开小程序刷新 token | accessToken ≈ 7 天 | [Surge 模块](https://raw.githubusercontent.com/justin0406/mac-checkin/main/xmh/surge/xmh-checkin.sgmodule) · [README](xmh/README.md) |
+| 青瓷游戏签到 | [`qc/`](qc/) | 微信 H5 活动页（Surge MITM 捕获 `PHPSESSID`） | Surge Mac cron 每小时保活 + 签到；掉会话需重开活动页 | 空闲 2 小时超时（cron 续命） | [Surge 模块](https://raw.githubusercontent.com/justin0406/mac-checkin/main/qc/surge/qc-checkin.sgmodule) · [README](qc/README.md) |
+| 烧饼论坛签到 | [`sb/`](sb/) | Safari 登录态（Stay 用户脚本触发站点签到） | launchd 每天定时后台开 Safari + Stay 用户脚本 + Bark | Safari 登录态 | [Stay 用户脚本](https://raw.githubusercontent.com/justin0406/mac-checkin/main/sb/sb-auto-signin.user.js) · [README](sb/README.md) |
 
-两个项目都支持 **iOS Surge / Surge Mac**（朴朴另有 Loon 插件），并已在 macOS 27.2.1 + 微信 4.2.1 + Surge Mac 6.6.0 上实测通过。详细安装、接口、排错见各子目录 README：
+> 曾在独立仓库 `qc-checkin`、`sb-checkin` 的模块/用户脚本地址已迁移到本仓库（旧仓库归档保留旧 raw 链接，但不再更新；新装请用上表的新地址）。朴朴/星妈会原 `miniapp-checkin` 仓库已更名为 `mac-checkin`。
 
-- 朴朴：[`pupu/README.md`](pupu/README.md)
-- 星妈会：[`xmh/README.md`](xmh/README.md)
-- macOS 全自动（每天自动打开小程序刷新登录态）：[`mac/README.md`](mac/README.md)
+## 共用配置：Bark 推送
 
-## 快速安装
+4 个任务统一使用同一个 Bark 设备地址，配置一次全部生效：
 
-1. 在 Surge（iOS 或 Surge Mac）中安装上表对应模块，确认 **MITM 已开启**、CA 证书已信任；Surge Mac 还需开启**增强模式**并保持 Mac 不休眠
-2. 在微信里打开一次对应小程序完成首次播种：
-   - 朴朴：进入「社群打卡领福利」页（打开任意页面可抓新 token，首次进签到页抓活动 ID）
-   - 星妈会：进入「积分」页，能看到「立即签到」即可（脚本会捕获 `authorization`，打开小程序时自动刷新 token）
-3. 等待定时任务完成签到并推送通知；两个项目的定时任务均按原有去重/节流规则提醒
+- **Surge 脚本（朴朴 / 星妈会 / 青瓷）**：共享 Surge Mac 持久化键 `bark_url`
 
-## 共用配置：Bark 推送（可选）
+  ```js
+  // 在 Surge / Loon 中运行一次即可
+  $persistentStore.write('https://api.day.app/你的DeviceKey', 'bark_url');
+  $done();
+  ```
 
-两个脚本都默认只发本地通知（`$notification.post`）。配置 **同一个共享持久化键 `bark_url`** 后，两边 cron 结果通知都会同步推送到 Bark 手机端（未配置时不发任何 Bark 请求）：
+- **烧饼论坛**：`sb/mac/install.sh` 检测到本机 Surge 的 `bark_url` 会自动导入到 `~/Library/Application Support/SBCheckin/config.json`；也可 `sb_auto.py --set-bark` 单独配置
 
-```js
-// 在 Surge / Loon 里运行一次即可（青瓷/朴朴/星妈会脚本共用这一键）
-$persistentStore.write('https://api.day.app/你的DeviceKey', 'bark_url');
-$done();
+支持 Bark App 推送地址（官方 `https://api.day.app/<key>` / 自托管带子路径地址）或只填 device key（默认 `https://api.day.app`）；也支持模块 `argument` 里写 `bark=...`（优先级更高）。推送标题前缀/`group` 分别为 `[青瓷签到]`（青瓷签到）、`朴朴签到 ·`（朴朴签到）、`[星妈会]`（星妈会）、`烧饼论坛签到 ·`。
+
+> `bark_url` 含设备密钥，请勿提交到仓库或发给他人；CI 有静态检查禁止真实 AppID / 长 Bark key 入库。
+
+## macOS 运行环境
+
+所有任务共享同一台 Mac 的运行约定：
+
+- **不要休眠**：`pmset` 中 `sleep 0`（或 `caffeinate`）；launchd/cron 在睡眠时不执行
+- **Surge Mac**：朴朴/星妈会/青瓷依赖 Surge Mac 6.x（实测 6.6.0）+ 增强模式 + MITM + 已信任的 CA；脚本副本放 `~/Library/Application Support/Surge/scripts/`，日志在 `~/Library/Logs/Surge/Scripts/`
+- **微信自动化（朴朴/星妈会）**：共用 `/Applications/WeChatAuto.app`（辅助功能 + 屏幕录制权限，源码 `mac/src/WeChatAuto.swift`）；Mac 微信 4.2.1 退出/重启后需手机确认登录一次
+- **Safari 自动化（烧饼论坛）**：Stay 导入并启用 `sb/sb-auto-signin.user.js`，允许 Stay 在所有网站运行，Safari 保持登录 `sb.sb`，首次需授予 python3 控制 Safari 的自动化权限
+- **FileVault**：开启时重启后需人工解锁系统；解锁后各 LaunchAgent 自动恢复
+- **调度总览**：朴朴 `08:00/09:00/10:00/12:00/15:00/18:00/21:00`；星妈会 `08:20/12:20/18:20`；烧饼论坛 `08:05/09:05/10:05/12:05/15:05/18:05/21:05`；青瓷由 Surge cron 每小时执行
+- **日志**：`~/Library/Logs/wechat-auto.log`（朴朴）、`~/Library/Logs/wechat-xmh-auto.log`（星妈会）、`~/Library/Logs/sb-auto.log`（烧饼）、`~/Library/Logs/Surge/Scripts/`（朴朴/星妈会/青瓷）
+
+## 一键安装 Mac 自动化
+
+```bash
+bash mac/install.sh            # 安装/更新朴朴 + 星妈会 + 烧饼论坛（共用 WeChatAuto.app）
+bash mac/install.sh pupu       # 只安装/更新朴朴
+bash mac/install.sh xmh        # 只安装/更新星妈会
+bash mac/install.sh sb         # 只安装/更新烧饼论坛（调用 sb/mac/install.sh）
+bash mac/install.sh all --rebuild   # 强制重编译 WeChatAuto.app（会重置权限，慎用）
 ```
 
-- 可直接粘贴 Bark App 的推送地址：官方 `https://api.day.app/<key>` 或自托管 `https://<域名>/<key>`（支持子路径）；只填 device key 时默认走 `https://api.day.app`
-- 也可在模块 `argument` 里写 `bark=https://api.day.app/<key>`（优先级高于 `bark_url`，含特殊字符时 URL 编码）
-- 推送使用 Bark V2 `POST {server}/push`，标题带 `[青瓷签到]` / `朴朴签到 ·` / `[星妈会]` 前缀，`group` 分别为 `青瓷签到` / `朴朴签到` / `星妈会`
-- `bark_url` 含设备密钥，请勿提交到仓库或发给他人
-
-> 青瓷签到（H5 活动页，非小程序）在独立仓库 [`qc-checkin`](https://github.com/justin0406/qc-checkin)，同样共用 `bark_url`。
-
-## macOS 全自动（可选）
-
-朴朴 token 约 2 小时、星妈会登录态约 7 天，都需要定期打开小程序刷新；本仓库 [`mac/`](mac/) 提供一套共用的 macOS 自动化工具：
-
-- `WeChatAuto.app`：辅助功能窗口管理 + CGEvent 点击 + ScreenCaptureKit 截图（两个项目共用同一 App 与权限）
-- `pupu_auto.py`：按绿色图标识别并打开朴朴超市小程序，每天 08:00/09:00/10:00/12:00/15:00/18:00/21:00（当天已打卡跳过）
-- `xmh_auto.py`：按模板识别并打开星妈会小程序，每天 08:20/12:20/18:20（token 今日已刷新则跳过 UI）
-- `install.sh`：`bash mac/install.sh`（或 `pupu` / `xmh` 单独安装），编译/复用 `/Applications/WeChatAuto.app` 并写入 LaunchAgent
-
-详见 [`mac/README.md`](mac/README.md)。需要在系统设置中为 `WeChatAuto.app` 授予**辅助功能**与**屏幕与系统录音**权限；Mac 微信 4.2.1 退出/重启后仍需手机确认登录一次。
+详见 [`mac/README.md`](mac/README.md) 与各任务 README（[`pupu/README.md`](pupu/README.md)、[`xmh/README.md`](xmh/README.md)、[`qc/README.md`](qc/README.md)、[`sb/README.md`](sb/README.md)）。首次使用需手动完成：Surge CA 信任、系统权限授予、小程序/网页播种、Stay 导入用户脚本等，各 README 有详细步骤。
 
 ## 仓库结构
 
 ```
 .
-├── README.md                    本文件（合集总览）
-├── LICENSE
-├── pupu/                        朴朴社群自动签到（Surge / Surge Mac / Loon）
-│   ├── README.md
-│   ├── scripts/pupu_signin.js
-│   ├── surge/pupu_signin.sgmodule
-│   ├── loon/pupu_signin.plugin
-│   └── tests/harness.js
-├── xmh/                         星妈会每日签到（Surge / Surge Mac）
-│   ├── README.md
-│   ├── scripts/xmh_sign.js
-│   ├── surge/xmh-checkin.sgmodule
-│   └── tests/harness.js
-├── mac/                         macOS 自动打开小程序工具（两个项目共用）
-│   ├── install.sh
-│   ├── pupu_auto.py
-│   ├── xmh_auto.py
-│   ├── assets/xmh_icon.png
-│   ├── src/WeChatAuto.swift
-│   └── README.md
-└── .github/workflows/ci.yml     两个项目的语法 / 模块 / 行为测试 / mac 静态检查
+├── README.md                    本文件（4 个 macOS 签到任务总览）
+├── LICENSE                      MIT
+├── pupu/                        朴朴社群打卡（微信小程序；Surge / Surge Mac / Loon）
+│   ├── README.md · scripts/ · surge/ · loon/ · tests/
+├── xmh/                         星妈会签到（微信小程序；Surge / Surge Mac）
+│   ├── README.md · scripts/ · surge/ · tests/
+├── qc/                          青瓷游戏签到（微信 H5；Surge / Surge Mac / Loon）
+│   ├── README.md · scripts/ · surge/ · loon/ · tests/
+├── sb/                          烧饼论坛签到（Safari + Stay + launchd）
+│   ├── README.md · sb-auto-signin.user.js · mac/ · tests/
+├── mac/                         共享 macOS 自动化工具（朴朴/星妈会 + 统一安装入口）
+│   ├── install.sh · pupu_auto.py · xmh_auto.py
+│   ├── assets/xmh_icon.png · src/WeChatAuto.swift · README.md
+└── .github/workflows/ci.yml     4 个任务的语法 / 规则 / 行为测试 / mac 静态检查 / 敏感信息检查
 ```
 
 ## 开发与测试
@@ -85,15 +82,21 @@ node pupu/tests/harness.js pupu/scripts/pupu_signin.js     # 47 条断言
 node --check xmh/scripts/xmh_sign.js
 node xmh/tests/harness.js xmh/scripts/xmh_sign.js          # 44 条断言
 
-python3 -m py_compile mac/pupu_auto.py mac/xmh_auto.py
-bash -n mac/install.sh
+node --check qc/scripts/qc_sign.js
+node qc/tests/harness.js qc/scripts/qc_sign.js             # 42 条断言
+
+node --check sb/sb-auto-signin.user.js
+/usr/bin/python3 sb/tests/test_unit.py                      # 烧饼 sb_auto 纯逻辑单元测试
+
+python3 -m py_compile mac/pupu_auto.py mac/xmh_auto.py sb/mac/sb_auto.py
+bash -n mac/install.sh sb/mac/install.sh
 ```
 
-CI 在每次 push / PR 时自动执行以上检查。
+CI 在每次 push / PR 时自动执行以上检查，并运行敏感信息静态检查（禁止真实微信 AppID / 长 Bark key 入库）。
 
 ## 免责声明
 
-仅供学习与个人自动化使用。脚本不包含任何账号、密码、验证码或会话凭证，所有凭证只保存在你自己的设备上（`$persistentStore`）。接口为逆向分析所得，未经官方授权，可能随时变更；使用产生的任何后果由使用者自行承担，请勿用于商业用途或大规模请求。
+仅供学习与个人自动化使用。脚本不包含任何账号、密码、验证码或会话凭证，所有凭证只保存在你自己的设备上（`$persistentStore` / Safari 登录态 / 本地状态文件）。各任务接口为逆向分析或页面自动化所得，未经官方授权，可能随时变更；使用产生的任何后果由使用者自行承担，请勿用于商业用途或大规模请求。
 
 ## License
 

@@ -20,7 +20,7 @@ jobs:
       - name: 敏感信息静态检查
         run: |
           set -euo pipefail
-          # 禁止把真实微信小程序 AppID / Bark 设备地址（含长 key）/ 真实 token 写进仓库；
+          # 禁止把真实微信小程序 AppID / Bark 设备地址（含长 key）/ 真实凭证写进仓库；
           # 测试与文档一律使用占位符或明显假值（如 wxAPPID_PLACEHOLDER、KeyPupu123）。
           if grep -rnE 'wx[0-9a-f]{16}|api\.day\.app/[A-Za-z0-9_-]{20,}' --exclude-dir=.git .; then
             echo "发现疑似真实微信 AppID / Bark 设备密钥，请改用占位符" >&2
@@ -31,13 +31,20 @@ jobs:
         run: |
           node --check pupu/scripts/pupu_signin.js
           node --check xmh/scripts/xmh_sign.js
+          node --check qc/scripts/qc_sign.js
+          node --check sb/sb-auto-signin.user.js
+          python3 -m py_compile mac/pupu_auto.py mac/xmh_auto.py sb/mac/sb_auto.py
+          bash -n mac/install.sh
+          bash -n sb/mac/install.sh
 
       - name: 行为测试（vm 假服务端）
         run: |
           node pupu/tests/harness.js pupu/scripts/pupu_signin.js
           node xmh/tests/harness.js xmh/scripts/xmh_sign.js
+          node qc/tests/harness.js qc/scripts/qc_sign.js
+          python3 sb/tests/test_unit.py
 
-      - name: Surge 模块静态检查（朴朴 + 星妈会）
+      - name: Surge / Loon 模块静态检查（朴朴 / 星妈会 / 青瓷）
         run: |
           set -euo pipefail
           # 朴朴
@@ -45,15 +52,23 @@ jobs:
           ! grep -Eq 'type=cron, *cron="' pupu/surge/pupu_signin.sgmodule
           ! grep -Eq 'requires-body=[01]' pupu/surge/pupu_signin.sgmodule
           ! grep -q '^#!system=ios' pupu/surge/pupu_signin.sgmodule
-          grep -q 'miniapp-checkin/main/pupu/scripts/pupu_signin.js' pupu/surge/pupu_signin.sgmodule
-          grep -q 'miniapp-checkin/main/pupu/scripts/pupu_signin.js' pupu/loon/pupu_signin.plugin
+          grep -q 'mac-checkin/main/pupu/scripts/pupu_signin.js' pupu/surge/pupu_signin.sgmodule
+          grep -q 'mac-checkin/main/pupu/scripts/pupu_signin.js' pupu/loon/pupu_signin.plugin
           # 星妈会
           grep -q '^\[Script\]' xmh/surge/xmh-checkin.sgmodule
           grep -Eq 'type=cron, *cronexp="' xmh/surge/xmh-checkin.sgmodule
           ! grep -Eq 'type=cron, *cron=' xmh/surge/xmh-checkin.sgmodule
           ! grep -q '^#!system=ios' xmh/surge/xmh-checkin.sgmodule
           grep -Eq '^hostname = %APPEND% momclub\.feihe\.com' xmh/surge/xmh-checkin.sgmodule
-          grep -q 'miniapp-checkin/main/xmh/scripts/xmh_sign.js' xmh/surge/xmh-checkin.sgmodule
+          grep -q 'mac-checkin/main/xmh/scripts/xmh_sign.js' xmh/surge/xmh-checkin.sgmodule
+          # 青瓷
+          grep -q '^\[Script\]' qc/surge/qc-checkin.sgmodule
+          grep -Eq 'type=cron, *cronexp="' qc/surge/qc-checkin.sgmodule
+          ! grep -Eq 'type=cron, *cron=' qc/surge/qc-checkin.sgmodule
+          ! grep -q '^#!system=ios' qc/surge/qc-checkin.sgmodule
+          grep -q 'hostname = %APPEND% api\.qingcigame\.com, h5\.qingcigame\.com' qc/surge/qc-checkin.sgmodule
+          grep -q 'mac-checkin/main/qc/scripts/qc_sign.js' qc/surge/qc-checkin.sgmodule
+          grep -q 'mac-checkin/main/qc/scripts/qc_sign.js' qc/loon/qc-checkin.plugin
 
       - name: 朴朴版本一致性（脚本 VER / Surge #!name / Loon #!name / README）
         run: |
@@ -67,12 +82,19 @@ jobs:
           [[ -n "$v_readme" ]]
           [[ "$(norm "$v_js")" == "$(norm "$v_surge")" && "$(norm "$v_js")" == "$(norm "$v_loon")" && "$(norm "$v_js")" == "$(norm "$v_readme")" ]]
 
-      - name: macOS 辅助工具静态检查
+      - name: macOS 辅助工具与烧饼论坛脚本静态检查
         run: |
           set -euo pipefail
-          python3 -m py_compile mac/pupu_auto.py mac/xmh_auto.py
-          bash -n mac/install.sh
           test -f mac/src/WeChatAuto.swift
           test -f mac/assets/xmh_icon.png
           test -f mac/README.md
           test -f README.md
+          # 烧饼论坛：Stay 用户脚本地址与 LaunchAgent 名称
+          grep -q 'mac-checkin/main/sb/sb-auto-signin.user.js' sb/mac/install.sh
+          grep -q 'mac-checkin/main/sb/sb-auto-signin.user.js' sb/sb-auto-signin.user.js
+          grep -q 'com.justin.sb-auto' sb/mac/install.sh
+          grep -q 'StartCalendarInterval' sb/mac/install.sh
+          grep -q 'plutil -lint' sb/mac/install.sh
+          # 根安装脚本支持 4 个范围
+          grep -q 'pupu|xmh|sb|all' mac/install.sh
+          grep -q 'sb/mac/install.sh' mac/install.sh

@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # 安装/更新本仓库两个小程序（朴朴、星妈会）在 macOS 上的每日自动打开工具。
 # 用法：
-#   bash mac/install.sh              # 安装/更新朴朴 + 星妈会
+#   bash mac/install.sh              # 安装/更新朴朴 + 星妈会 + 烧饼论坛
 #   bash mac/install.sh pupu         # 只安装/更新朴朴
 #   bash mac/install.sh xmh          # 只安装/更新星妈会
-#   bash mac/install.sh all --rebuild  # 强制重新编译 /Applications/WeChatAuto.app（会重置已授予权限）
+#   bash mac/install.sh sb           # 只安装/更新烧饼论坛（Safari + Stay）
+#   bash mac/install.sh all --rebuild  # 全部安装并强制重新编译 /Applications/WeChatAuto.app（会重置已授予权限）
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -18,8 +19,8 @@ REBUILD=0
 for arg in "$@"; do
   case "$arg" in
     --rebuild) REBUILD=1 ;;
-    pupu|xmh|all) ONLY="$arg" ;;
-    *) echo "未知参数：$arg（可用：pupu / xmh / all / --rebuild）" >&2; exit 1 ;;
+    pupu|xmh|sb|all) ONLY="$arg" ;;
+    *) echo "未知参数：$arg（可用：pupu / xmh / sb / all / --rebuild）" >&2; exit 1 ;;
   esac
 done
 
@@ -131,27 +132,38 @@ if [ "$ONLY" != "pupu" ]; then
     "8,12,18" 20
 fi
 
+if [ "$ONLY" = "all" ] || [ "$ONLY" = "sb" ]; then
+  echo "==> 安装烧饼论坛自动任务（Safari + Stay）"
+  bash "$REPO_DIR/sb/mac/install.sh"
+fi
+
 cat <<EOF
 
 安装完成（范围：${ONLY}）。还需手动完成以下步骤：
 
-  1) 系统设置 → 隐私与安全性 → 辅助功能：添加并打开 ${APP}（必需）
-  2) 系统设置 → 隐私与安全性 → 屏幕与系统录音：添加并打开 ${APP}（推荐）
-     （两个自动化共用同一个 WeChatAuto.app，授权一次即可；重新编译后需删旧条目重加）
-  3) 确认 Surge Mac 已安装对应模块（pupu/surge/pupu_signin.sgmodule、xmh/surge/xmh-checkin.sgmodule），
+  1) 系统设置 → 隐私与安全性 → 辅助功能：添加并打开 ${APP}（必需，朴朴/星妈会需要）
+  2) 系统设置 → 隐私与安全性 → 屏幕与系统录音：添加并打开 ${APP}（推荐，朴朴/星妈会需要）
+     （两个微信自动化共用同一个 WeChatAuto.app，授权一次即可；重新编译后需删旧条目重加）
+  3) 确认 Surge Mac 已安装对应模块（pupu/surge/pupu_signin.sgmodule、xmh/surge/xmh-checkin.sgmodule、qc/surge/qc-checkin.sgmodule），
      开启增强模式与 MITM、Surge CA 已加入系统钥匙串并设为始终信任
-  4) 在 Mac 微信里分别打开一次朴朴小程序（进入「社群打卡领福利」页）和星妈会小程序（看到「立即签到」）
-  5) 测试（--force 会立即跑一次完整 UI 流程）：
+  4) 朴朴/星妈会：在 Mac 微信里分别打开一次对应小程序（朴朴进「社群打卡领福利」页、星妈会看到「立即签到」）
+     烧饼论坛：Safari 登录 sb.sb，Stay 导入并启用 sb/sb-auto-signin.user.js，并授予 python3 控制 Safari 的自动化权限
+  5) 测试（--force 会立即跑一次完整流程）：
        ${PYTHON_BIN} "${INSTALL_DIR}/pupu_auto.py" --force
        ${PYTHON_BIN} "${INSTALL_DIR}/xmh_auto.py" --force
+       ${PYTHON_BIN} "$HOME/Library/Application Support/SBCheckin/sb_auto.py" --force
      或触发 LaunchAgent：
        launchctl kickstart -k "gui/$(id -u)/com.justin.pupu-auto"
        launchctl kickstart -k "gui/$(id -u)/com.justin.xmh-auto"
+       launchctl kickstart -k "gui/$(id -u)/com.justin.sb-auto"
 
 日常调度：
-  朴朴   每天 08:00/09:00/10:00/12:00/15:00/18:00/21:00（当天已打卡则跳过）
-  星妈会 每天 08:20/12:20/18:20（token 今日已刷新则跳过 UI，只触发 Surge 签到检查）
+  朴朴     每天 08:00/09:00/10:00/12:00/15:00/18:00/21:00（当天已打卡则跳过）
+  星妈会   每天 08:20/12:20/18:20（token 今日已刷新则跳过 UI，只触发 Surge 签到检查）
+  烧饼论坛 每天 08:05/09:05/10:05/12:05/15:05/18:05/21:05（论坛日已成功则跳过）
+  青瓷     由 Surge Mac cron 每小时自动维持，无需 launchd
 日志：
   ~/Library/Logs/wechat-auto.log
   ~/Library/Logs/wechat-xmh-auto.log
+  ~/Library/Logs/sb-auto.log
 EOF

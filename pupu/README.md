@@ -35,15 +35,15 @@
 安装模块（Surge → 模块 → 安装新模块，粘贴地址）：
 
 ```
-https://raw.githubusercontent.com/justin0406/miniapp-checkin/main/pupu/surge/pupu_signin.sgmodule
+https://raw.githubusercontent.com/justin0406/mac-checkin/main/pupu/surge/pupu_signin.sgmodule
 ```
 
 或手动配置：
 
 ```ini
 [Script]
-pupu_signin = type=http-request, pattern=^https?://j1\.pupuapi\.com/client/game/task_system/, requires-body=false, script-path=https://raw.githubusercontent.com/justin0406/miniapp-checkin/main/pupu/scripts/pupu_signin.js
-pupu_signin_cron = type=cron, cronexp="0,10,20,30,40,50 * * * *", timeout=20, script-path=https://raw.githubusercontent.com/justin0406/miniapp-checkin/main/pupu/scripts/pupu_signin.js
+pupu_signin = type=http-request, pattern=^https?://j1\.pupuapi\.com/client/game/task_system/, requires-body=false, script-path=https://raw.githubusercontent.com/justin0406/mac-checkin/main/pupu/scripts/pupu_signin.js
+pupu_signin_cron = type=cron, cronexp="0,10,20,30,40,50 * * * *", timeout=20, script-path=https://raw.githubusercontent.com/justin0406/mac-checkin/main/pupu/scripts/pupu_signin.js
 
 [MITM]
 hostname = %APPEND% j1.pupuapi.com
@@ -74,15 +74,15 @@ Mac 端说明：
 安装插件（Loon → 配置 → 插件 → 添加，粘贴地址）：
 
 ```
-https://raw.githubusercontent.com/justin0406/miniapp-checkin/main/pupu/loon/pupu_signin.plugin
+https://raw.githubusercontent.com/justin0406/mac-checkin/main/pupu/loon/pupu_signin.plugin
 ```
 
 或手动配置：
 
 ```ini
 [Script]
-http-request ^https?:\/\/j1\.pupuapi\.com\/client\/game\/task_system\/ script-path=https://raw.githubusercontent.com/justin0406/miniapp-checkin/main/pupu/scripts/pupu_signin.js, requires-body=false, max-size=-1, binary-body-mode=false, tag=朴朴签到
-cron "0,10,20,30,40,50 * * * *" script-path=https://raw.githubusercontent.com/justin0406/miniapp-checkin/main/pupu/scripts/pupu_signin.js, timeout=20, tag=朴朴签到定时
+http-request ^https?:\/\/j1\.pupuapi\.com\/client\/game\/task_system\/ script-path=https://raw.githubusercontent.com/justin0406/mac-checkin/main/pupu/scripts/pupu_signin.js, requires-body=false, max-size=-1, binary-body-mode=false, tag=朴朴签到
+cron "0,10,20,30,40,50 * * * *" script-path=https://raw.githubusercontent.com/justin0406/mac-checkin/main/pupu/scripts/pupu_signin.js, timeout=20, tag=朴朴签到定时
 
 [MITM]
 hostname = %APPEND% j1.pupuapi.com

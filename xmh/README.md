@@ -20,7 +20,7 @@
 ### Surge
 
 ```
-https://raw.githubusercontent.com/justin0406/miniapp-checkin/main/xmh/surge/xmh-checkin.sgmodule
+https://raw.githubusercontent.com/justin0406/mac-checkin/main/xmh/surge/xmh-checkin.sgmodule
 ```
 
 1. Surge → 模块 → 安装新模块 → 粘贴上面的 URL（Surge Mac 同样入口：模块 / Modules）
