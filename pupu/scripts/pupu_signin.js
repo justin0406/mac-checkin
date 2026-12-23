@@ -1,5 +1,5 @@
 /**
- * 朴朴超市微信小程序 - 社群打卡自动签到 (Surge / Surge Mac / Loon Script)
+ * 朴朴超市微信小程序 - 社群打卡自动签到 (Surge / Surge Mac Script)
  *
  * 接口基于 2026-11 版本实测。活动每周轮换，task_group_id 由脚本从请求中自动抓取，
  * macOS 端可配合 mac/ 下的自动打开脚本每天刷新 token（见 mac/README.md）。
@@ -30,16 +30,8 @@
  *   - 所以：只要打开朴朴小程序（任意页面即可，不必进签到页），脚本抓到新 token 立刻打卡
  *   - cron 兜底仅在 token 仍有效时起作用，过期时只发一条提示
  *
- * 配置（两种客户端语法不同，别混用）：
+ * 配置（Surge）：
  *
- *   ── Loon ──
- *   [Script]
- *   http-request ^https?:\/\/j1\.pupuapi\.com\/client\/game\/task_system\/ script-path=pupu_signin.js, requires-body=false, max-size=-1, binary-body-mode=false, tag=朴朴签到
- *   cron "0,10,20,30,40,50 * * * *" script-path=pupu_signin.js, tag=朴朴签到定时
- *   [MITM]
- *   hostname = %APPEND% j1.pupuapi.com
- *
- *   ── Surge ──
  *   [Script]
  *   pupu_signin = type=http-request, pattern=^https://j1\.pupuapi\.com/client/game/task_system/, requires-body=false, script-path=pupu_signin.js
  *   pupu_signin_cron = type=cron, cronexp="0,10,20,30,40,50 * * * *", script-path=pupu_signin.js
@@ -58,12 +50,12 @@
  *
  * 🔔 Bark 推送（可选）：
  *   把 Bark App 的推送地址（如 https://api.day.app/xxxxxxxx）写入持久化存储键 bark_url，
- *   或在模块/插件 argument 里加 bark=https://api.day.app/xxxxxxxx（有 & 时 URL 编码）。
+ *   或在模块 argument 里加 bark=https://api.day.app/xxxxxxxx（有 & 时 URL 编码）。
  *   两者都配置时 argument 优先；未配置则只发本地通知。青瓷与朴朴脚本共用 bark_url。
  *   注意：拦截阶段的「凭据已获取」通知为保证零阻塞只发本地通知；其余 cron 结果通知会同步推 Bark。
  */
 
-var VER = "5.9";
+var VER = "5.10";
 var API = "https://j1.pupuapi.com";
 var TK = "pp_pupu_token";     // Authorization: Bearer ...
 var GK = "pp_pupu_gid";       // 活动 task_group_id
@@ -183,7 +175,7 @@ function call(method, url, headers, body, cb) {
   catch (e) { cb(e, null, null); }
 }
 
-// base64 解码（Loon 部分版本没有 atob，自带一份保证双端可用）
+// base64 解码（部分运行时没有 atob，自带一份兜底）
 var B64C = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=";
 function b64decode(s) {
   try { if (typeof atob === "function") return atob(s); } catch (e) {}

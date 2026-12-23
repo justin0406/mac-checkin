@@ -53,7 +53,8 @@ jobs:
           ! grep -Eq 'requires-body=[01]' pupu/surge/pupu_signin.sgmodule
           ! grep -q '^#!system=ios' pupu/surge/pupu_signin.sgmodule
           grep -q 'mac-checkin/main/pupu/scripts/pupu_signin.js' pupu/surge/pupu_signin.sgmodule
-          grep -q 'mac-checkin/main/pupu/scripts/pupu_signin.js' pupu/loon/pupu_signin.plugin
+          # 朴朴仅保留 Surge 能力，不再包含 Loon 插件
+          ! test -e pupu/loon
           # 星妈会
           grep -q '^\[Script\]' xmh/surge/xmh-checkin.sgmodule
           grep -Eq 'type=cron, *cronexp="' xmh/surge/xmh-checkin.sgmodule
@@ -70,17 +71,16 @@ jobs:
           grep -q 'mac-checkin/main/qc/scripts/qc_sign.js' qc/surge/qc-checkin.sgmodule
           grep -q 'mac-checkin/main/qc/scripts/qc_sign.js' qc/loon/qc-checkin.plugin
 
-      - name: 朴朴版本一致性（脚本 VER / Surge #!name / Loon #!name / README）
+      - name: 朴朴版本一致性（脚本 VER / Surge #!name / README）
         run: |
           set -euo pipefail
           norm() { printf '%s' "$1" | sed 's/^v//'; }
           v_js=$(node -e 'console.log(require("fs").readFileSync("pupu/scripts/pupu_signin.js","utf8").match(/var VER = "([^"]+)"/)[1])')
           v_surge=$(grep -m1 '^#!name=' pupu/surge/pupu_signin.sgmodule | grep -oE 'v[0-9.]+$')
-          v_loon=$(grep -m1 '^#!name=' pupu/loon/pupu_signin.plugin | grep -oE 'v[0-9.]+$')
           v_readme=$(grep -m1 '当前版本' pupu/README.md | grep -oE 'v[0-9.]+' || true)
-          echo "js=$v_js surge=$v_surge loon=$v_loon readme=$v_readme"
+          echo "js=$v_js surge=$v_surge readme=$v_readme"
           [[ -n "$v_readme" ]]
-          [[ "$(norm "$v_js")" == "$(norm "$v_surge")" && "$(norm "$v_js")" == "$(norm "$v_loon")" && "$(norm "$v_js")" == "$(norm "$v_readme")" ]]
+          [[ "$(norm "$v_js")" == "$(norm "$v_surge")" && "$(norm "$v_js")" == "$(norm "$v_readme")" ]]
 
       - name: macOS 辅助工具与烧饼论坛脚本静态检查
         run: |

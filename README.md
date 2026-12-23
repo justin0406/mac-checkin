@@ -9,7 +9,7 @@
 | 青瓷游戏签到 | [`qc/`](qc/) | 微信 H5 活动页（Surge MITM 捕获 `PHPSESSID`） | Surge Mac cron 每小时保活 + 签到；掉会话需重开活动页 | 空闲 2 小时超时（cron 续命） | [Surge 模块](https://raw.githubusercontent.com/justin0406/mac-checkin/main/qc/surge/qc-checkin.sgmodule) · [README](qc/README.md) |
 | 烧饼论坛签到 | [`sb/`](sb/) | Safari 登录态（Stay 用户脚本触发站点签到） | launchd 每天定时后台开 Safari + Stay 用户脚本 + Bark | Safari 登录态 | [Stay 用户脚本](https://raw.githubusercontent.com/justin0406/mac-checkin/main/sb/sb-auto-signin.user.js) · [README](sb/README.md) |
 
-> 曾在独立仓库 `qc-checkin`、`sb-checkin` 的模块/用户脚本地址已迁移到本仓库（旧仓库归档保留旧 raw 链接，但不再更新；新装请用上表的新地址）。朴朴/星妈会原 `miniapp-checkin` 仓库已更名为 `mac-checkin`。
+> 原独立仓库 `qc-checkin`、`sb-checkin` 已删除，模块/用户脚本地址均已迁移到本仓库（旧 raw 链接将失效，请使用上表的新地址）。朴朴/星妈会原 `miniapp-checkin` 仓库已更名为 `mac-checkin`；朴朴仅保留 Surge（iOS / Surge Mac）支持。
 
 ## 共用配置：Bark 推送
 
@@ -59,8 +59,8 @@ bash mac/install.sh all --rebuild   # 强制重编译 WeChatAuto.app（会重置
 .
 ├── README.md                    本文件（4 个 macOS 签到任务总览）
 ├── LICENSE                      MIT
-├── pupu/                        朴朴社群打卡（微信小程序；Surge / Surge Mac / Loon）
-│   ├── README.md · scripts/ · surge/ · loon/ · tests/
+├── pupu/                        朴朴社群打卡（微信小程序；Surge / Surge Mac）
+│   ├── README.md · scripts/ · surge/ · tests/
 ├── xmh/                         星妈会签到（微信小程序；Surge / Surge Mac）
 │   ├── README.md · scripts/ · surge/ · tests/
 ├── qc/                          青瓷游戏签到（微信 H5；Surge / Surge Mac / Loon）

@@ -1,6 +1,6 @@
 # 朴朴社群自动签到
 
-朴朴超市微信小程序「社群打卡领福利」自动签到脚本，支持 **Surge**（iOS / **Surge Mac**）与 **Loon**。
+朴朴超市微信小程序「社群打卡领福利」自动签到脚本，仅支持 **Surge**（iOS / **Surge Mac**）。
 
 打开小程序时脚本自动抓取登录态，随后由定时任务在 **10 分钟内**完成打卡，无需手动点「打卡」按钮。macOS 上还可用 [`mac/`](../mac/) 的辅助工具每天自动打开小程序刷新 token，实现免手动。
 
@@ -12,19 +12,20 @@
 | ✅ 自动打卡 | 每 10 分钟检查一次，token 有效时自动完成并通知 |
 | ✅ 自动适配 | 活动每周轮换，`task_group_id` 从请求中抓取，换周无需改配置 |
 | ❌ 无法续期 | token 约 2 小时寿命，只能由小程序原生桥刷新，脚本不能自行延长 |
-| ❌ 无法离线 | cron 由客户端触发，Surge / Loon 未运行或设备离线时不执行 |
+| ❌ 无法离线 | cron 由客户端触发，Surge 未运行或设备离线时不执行 |
 | ⚠️ 需定期打开小程序 | 一整天不打开小程序当天无法打卡（微信登录态机制决定）。iOS 需手动打开；**macOS 可按 [`mac/README.md`](../mac/README.md) 配置由 Surge Mac + UI 自动化每天定时打开小程序**（需保持 Mac 微信登录、屏幕解锁） |
 
 ## 版本
 
-插件 / 模块名称自带版本号，例如 **朴朴社群自动签到 v5.9**。
-装的哪一版，在 Loon「插件」列表或 Surge「模块」列表里一眼可见，不必翻日志。
+模块名称自带版本号，例如 **朴朴社群自动签到 v5.10**。
+装的哪一版，在 Surge「模块」列表里一眼可见，不必翻日志。
 
-> 发布约定：改脚本时同步更新三处 —— `scripts/pupu_signin.js` 的 `VER`、
-> `loon/pupu_signin.plugin` 与 `surge/pupu_signin.sgmodule` 的 `#!name`。
+> 发布约定：改脚本时同步更新两处 —— `scripts/pupu_signin.js` 的 `VER`、
+> `surge/pupu_signin.sgmodule` 的 `#!name`。
 
-当前版本：**v5.9**
+当前版本：**v5.10**
 
+> v5.10：移除 Loon 插件与相关说明，仅保留 Surge（iOS / Surge Mac）支持。
 > v5.9：修复通知重复 —— 当天已发过任务级通知（打卡成功 / 任务已完成）后，后续服务端确认全部完成时不再重复推活动级「今日已打卡」；仅在当天没有任何任务级通知（如手动在小程序里签到）时补发一条汇总。
 > v5.8：新增可选 **Bark 推送**（`bark_url` / `argument=bark=...`），cron 结果通知同步推到手机；v5.7：Surge 模块支持 Surge Mac 并新增 [`mac/`](../mac/) 自动打开小程序工具。
 
@@ -69,43 +70,20 @@ Mac 端说明：
 - 日志在 `~/Library/Logs/Surge/Scripts/`；Surge 持久化存储在 `~/Library/Application Support/com.nssurge.surge-mac/SGJSVMPersistentStore/`
 - Mac 微信 4.2.1 退出/重启后需要手机确认登录一次（设置中未找到“自动登录”开关），只要微信保持运行就不影响自动打卡；开启 FileVault 的 Mac 重启后需人工解锁系统
 
-### Loon
-
-安装插件（Loon → 配置 → 插件 → 添加，粘贴地址）：
-
-```
-https://raw.githubusercontent.com/justin0406/mac-checkin/main/pupu/loon/pupu_signin.plugin
-```
-
-或手动配置：
-
-```ini
-[Script]
-http-request ^https?:\/\/j1\.pupuapi\.com\/client\/game\/task_system\/ script-path=https://raw.githubusercontent.com/justin0406/mac-checkin/main/pupu/scripts/pupu_signin.js, requires-body=false, max-size=-1, binary-body-mode=false, tag=朴朴签到
-cron "0,10,20,30,40,50 * * * *" script-path=https://raw.githubusercontent.com/justin0406/mac-checkin/main/pupu/scripts/pupu_signin.js, timeout=20, tag=朴朴签到定时
-
-[MITM]
-hostname = %APPEND% j1.pupuapi.com
-```
-
 ### 更新
 
-- **Surge**：模块列表里对本模块执行更新
-- **Loon**：配置 → 插件 → 找到本插件 → 更新
-
-若更新后插件名已是新版本、但日志仍打印旧版本号，说明本地脚本缓存未刷新：
-到 Loon → 脚本 里删除 `pupu_signin.js` 后重新加载配置。
+在 Surge 模块列表里对本模块执行更新，远程脚本会自动检查更新。
 
 ### 卸载
 
-删除模块 / 插件后，以下存储键会残留（客户端无批量删键接口）：
+删除模块后，以下存储键会残留（客户端无批量删键接口）：
 `pp_pupu_token`、`pp_pupu_gid`、`pp_pupu_ctx`、`pp_done`、`pp_done_tasks`、`pp_warn`、`pp_cred`、`pp_fail`。
 残留不影响功能。其中 `pp_pupu_token`（登录态）与 `pp_pupu_ctx`（门店、`pp-suid`、`pp-userid`）
 含身份信息，重装或转手设备前建议清除。共享配置键 `bark_url` 不会被卸载删除，不再需要 Bark 时请手动清空。
 
 ## 首次使用
 
-1. 确认 MITM 已开启（Surge / Loon 的 CA 证书已安装并信任）
+1. 确认 MITM 已开启（Surge 的 CA 证书已安装并信任）
 2. 打开朴朴小程序，进入社群签到页
 3. 脚本抓取凭据后发出「凭据已获取」通知，最迟 10 分钟后收到打卡结果
 
@@ -120,7 +98,7 @@ hostname = %APPEND% j1.pupuapi.com
 
 配置方式（二选一，`argument` 优先）：
 
-1. **持久化存储（推荐，青瓷与朴朴脚本共用同一个键）**：在 Surge / Loon 中运行一次临时脚本写入 `bark_url`：
+1. **持久化存储（推荐，青瓷与朴朴脚本共用同一个键）**：在 Surge 中运行一次临时脚本写入 `bark_url`：
 
    ```js
    $persistentStore.write('https://api.day.app/你的DeviceKey', 'bark_url');
@@ -129,7 +107,7 @@ hostname = %APPEND% j1.pupuapi.com
 
    - 地址可直接粘贴 Bark App 里的推送地址：官方 `https://api.day.app/<key>` 或自托管 `https://<你的域名>/<key>`（支持带子路径，如 `https://example.com/bark/<key>`）
    - 只填 device key（如 `xxxxx`）时默认走 `https://api.day.app`
-2. **模块 / 插件 `argument`**：`argument=bark=https://api.day.app/<key>`（值里含 `&` 等字符时请 URL 编码，例如 `bark=https%3A%2F%2Fapi.day.app%2Fkey`）
+2. **模块 `argument`**：`argument=bark=https://api.day.app/<key>`（值里含 `&` 等字符时请 URL 编码，例如 `bark=https%3A%2F%2Fapi.day.app%2Fkey`）
 
 推送使用 Bark V2 接口 `POST {server}/push`（JSON：`device_key` / `title` / `body` / `group`），标题形如 `朴朴签到 · 打卡成功`，`group=朴朴签到`。Bark 请求失败只写脚本日志（`bark: network error` / `bark: code=...`），不影响签到流程；cron 模式会等 Bark 推送完成后再结束（最多 9 秒，因此 cron 需配置 `timeout=20`）。
 
@@ -236,11 +214,11 @@ POST .../task/{gid}/{tid}/clock              （其他）
 - **拦截零阻塞**：`http-request` 阶段只抓取凭据后立即 `$done({})` 放行，不做任何网络请求。
   早期版本在这里同步执行 GET+POST，会拖慢页面请求，前端超时后走 catch 分支弹出
   「活动太火爆啦～请稍后再试」（该文案是前端 `errmsg` 为空时的兜底，并非风控提示）。
-  注意必须用 `$done({})` 而非 `$done()`，后者在 Loon 上同样会触发该错误。
+  注意必须用 `$done({})` 而非 `$done()`。
 - **打卡交给 cron**：每 10 分钟检查一次，token 有效时自动完成打卡，最迟 10 分钟内到账。
   cron 必须**全天**运行（含凌晨）：`$done({})` 之后脚本随时可能被回收，拦截路径不能承担
   任何异步后续，打卡时效完全由 cron 粒度决定，而用户打开小程序的时刻不受限。
-- **纯回调式**：不使用 async/await，规避 Surge / Loon 的 JSC 兼容问题
+- **纯回调式**：不使用 async/await，规避 Surge 的 JSC 兼容问题
 - **本地校验 JWT 过期**：解析 `exp` 判断，比依赖 `400000` 可靠（该码有多种含义）
 - **每日防重**：成功后写当日标记，同一天不再请求接口
 - **自动适配新活动**：每周活动 `task_group_id` 会变，脚本从请求中自动抓取，无需改配置
@@ -272,7 +250,6 @@ POST .../task/{gid}/{tid}/clock              （其他）
 ## 排错
 
 **Surge**：首页右上角 `…` → 日志 → 搜索 `pupu_signin`
-**Loon**：日志 → 搜索 `pupu_signin`
 
 | 日志 | 含义 |
 |---|---|

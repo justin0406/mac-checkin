@@ -1,4 +1,4 @@
-// Surge/Loon 环境模拟器：在 vm 中运行 pupu_signin.js 并断言行为。
+// Surge 环境模拟器：在 vm 中运行 pupu_signin.js 并断言行为。
 // pupu_signin.js 是回调风格（非 async/await），脚本通过 $done 收尾，
 // 因此 harness 用 $done 充当完成信号，外加 3 秒超时防止挂死。
 const vm = require('vm');
