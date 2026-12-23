@@ -19,7 +19,7 @@
  * [Script]
  *   青瓷捕获 = type=http-request,pattern=^https?://api\.qingcigame\.com/,script-path=qc_sign.js
  *   青瓷响应 = type=http-response,pattern=^https?://api\.qingcigame\.com/,script-path=qc_sign.js
- *   青瓷维持 = type=cron,cronexp="0 * * * *",wake-system=1,script-path=qc_sign.js
+ *   青瓷维持 = type=cron,cronexp="0 * * * *",script-path=qc_sign.js
  *
  * [MITM]
  *   hostname = %APPEND% api.qingcigame.com, h5.qingcigame.com
@@ -29,10 +29,10 @@
  *   或在模块 argument 里加 bark=https://api.day.app/xxxxxxxx。
  *   两者都配置时 argument 优先；未配置则只发本地通知。青瓷与朴朴脚本共用 bark_url。
  *
- * ⚠️ 保活要点：
- *   - 手机断网 / Surge 停摆超过 2 小时，会话会死，需要重新打开一次活动页。
- *   - 每小时唤醒一次比较耗电；想省电可改成每 2 小时一次（风险：卡在 2 小时边界）。
- *   - 每小时都会尝试签到，某次唤醒被系统跳过不会漏签，下个整点补上。
+ * ⚠️ 保活要点（Surge Mac 环境）：
+ *   - Mac 断网 / 休眠 / Surge 停摆超过 2 小时，会话会死，需要重新打开一次活动页。
+ *   - 每小时执行一次；如需降低频率可改成每 2 小时一次（风险：卡在 2 小时边界）。
+ *   - 每小时都会尝试签到，某次整点未执行不会漏签，下个整点补上。
  ************************************************************/
 
 // app_id 可用 argument 覆盖：argument=app_id=58&page_id=8
@@ -141,7 +141,7 @@ function notifyOnce(key, t, s, b) {
   notify(t, s, b);
 }
 
-// 轻量日志（Surge/Loon 的脚本日志面板可见）：只记分支与状态长度，
+// 轻量日志（Surge 的脚本日志面板可见）：只记分支与状态长度，
 // 绝不拼接 cookie/会话值——线上排障靠日志而不是靠误报通知
 function log(m) { try { console.log('[qc_sign] ' + m); } catch (e) {} }
 

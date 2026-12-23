@@ -44,7 +44,7 @@ jobs:
           node qc/tests/harness.js qc/scripts/qc_sign.js
           python3 sb/tests/test_unit.py
 
-      - name: Surge / Loon 模块静态检查（朴朴 / 星妈会 / 青瓷）
+      - name: Surge Mac 模块静态检查（朴朴 / 星妈会 / 青瓷）
         run: |
           set -euo pipefail
           # 朴朴
@@ -53,8 +53,9 @@ jobs:
           ! grep -Eq 'requires-body=[01]' pupu/surge/pupu_signin.sgmodule
           ! grep -q '^#!system=ios' pupu/surge/pupu_signin.sgmodule
           grep -q 'mac-checkin/main/pupu/scripts/pupu_signin.js' pupu/surge/pupu_signin.sgmodule
-          # 朴朴仅保留 Surge 能力，不再包含 Loon 插件
+          # 全部任务统一为 macOS + Surge Mac 环境，不再包含 Loon 插件
           ! test -e pupu/loon
+          ! test -e xmh/loon
           # 星妈会
           grep -q '^\[Script\]' xmh/surge/xmh-checkin.sgmodule
           grep -Eq 'type=cron, *cronexp="' xmh/surge/xmh-checkin.sgmodule
@@ -69,7 +70,8 @@ jobs:
           ! grep -q '^#!system=ios' qc/surge/qc-checkin.sgmodule
           grep -q 'hostname = %APPEND% api\.qingcigame\.com, h5\.qingcigame\.com' qc/surge/qc-checkin.sgmodule
           grep -q 'mac-checkin/main/qc/scripts/qc_sign.js' qc/surge/qc-checkin.sgmodule
-          grep -q 'mac-checkin/main/qc/scripts/qc_sign.js' qc/loon/qc-checkin.plugin
+          ! grep -q 'wake-system' qc/surge/qc-checkin.sgmodule
+          ! test -e qc/loon
 
       - name: 朴朴版本一致性（脚本 VER / Surge #!name / README）
         run: |

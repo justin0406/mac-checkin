@@ -1,4 +1,4 @@
-# 星妈会每日签到（Surge / Surge Mac）
+# 星妈会每日签到（Surge Mac）
 
 星妈会（飞鹤）微信小程序「积分」页的每日「立即签到」自动签到脚本。打开一次小程序抓取登录态后，由定时任务每 30 分钟检查并自动完成签到；macOS 上还可用 [`mac/`](../mac/) 每天自动打开小程序刷新登录态，并支持 Bark 推送到手机。
 
@@ -11,13 +11,13 @@
 | ✅ 自动适配 | 签到活动 ID 从 `checkInTodo.id` 动态读取（实测 1111），接口改活动也不用改配置 |
 | ✅ 可选 Bark 推送 | 与青瓷 / 朴朴脚本共用 `bark_url`，签到成功 / 今日已签到 / 登录态失效 / 失败都会推到手机 |
 | ⚠️ 登录态约 7 天 | `social/ma` 返回 `expiresIn=604800`（7 天），客户端无法自行续期，需要定期打开小程序刷新；**macOS 可按 [`mac/README.md`](../mac/README.md) 配置每天自动打开小程序** |
-| ❌ 无法离线 | cron 由客户端触发，Surge / Loon 未运行或设备离线时不执行 |
+| ❌ 无法离线 | cron 由 Surge Mac 触发，Surge Mac 未运行或 Mac 休眠/离线时不执行 |
 
 ## 安装
 
-需要 **Surge（iOS / macOS）**，并已开启 MITM、安装并信任对应的 CA 证书。装好后必须在微信里打开一次星妈会小程序完成「播种」。
+需要 macOS 上的 **Surge Mac**（实测 6.6.0），并已开启增强模式与 MITM、安装并信任对应的 CA 证书。装好后必须在微信里打开一次星妈会小程序完成「播种」。
 
-### Surge
+### Surge Mac
 
 ```
 https://raw.githubusercontent.com/justin0406/mac-checkin/main/xmh/surge/xmh-checkin.sgmodule
@@ -41,7 +41,7 @@ https://raw.githubusercontent.com/justin0406/mac-checkin/main/xmh/surge/xmh-chec
 Mac 端说明：
 
 - 若脚本放在 `~/Documents` 等受保护目录，Surge 网络扩展读取脚本可能超时；建议把脚本副本放到 `~/Library/Application Support/Surge/scripts/` 后用本地路径引用
-- Surge Mac 的 `$persistentStore` 与 iOS 独立（`~/Library/Application Support/com.nssurge.surge-mac/SGJSVMPersistentStore/`），需要在 Mac 上重新播种
+- Surge Mac 的 `$persistentStore` 位于 `~/Library/Application Support/com.nssurge.surge-mac/SGJSVMPersistentStore/`，需要在 Mac 微信里完成首次播种
 - 日志在 `~/Library/Logs/Surge/Scripts/`（`星妈会捕获-*.log`、`星妈会登录态-*.log`、`星妈会维持-*.log`）；也可用 Surge HTTP API `POST /v1/scripting/cron/evaluate`（`{"script_name":"星妈会维持"}`）立即触发一次检查
 - Mac 微信 4.2.1 退出/重启后需要手机确认登录一次（设置中未找到“自动登录”开关），只要微信保持运行就不影响自动签到；开启 FileVault 的 Mac 重启后需人工解锁系统
 
@@ -51,7 +51,7 @@ Mac 端说明：
 
 配置方式（二选一，`argument` 优先；与青瓷/朴朴脚本共用同一个键 `bark_url`，配一次即可）：
 
-1. **持久化存储（推荐）**：在 Surge / Loon 中运行一次临时脚本写入：
+1. **持久化存储（推荐）**：在 Surge Mac 中运行一次临时脚本写入：
 
    ```js
    $persistentStore.write('https://api.day.app/你的DeviceKey', 'bark_url');
@@ -139,7 +139,7 @@ GET  /capis/c/activity/todo/list?includeTasks=true
 
 ```
 scripts/xmh_sign.js           单文件脚本，捕获 / 登录态响应 / 维持三模式共用
-surge/xmh-checkin.sgmodule    Surge 模块（iOS / macOS）
+surge/xmh-checkin.sgmodule    Surge 模块（Surge Mac）
 tests/harness.js              行为测试（模拟 Surge 运行时）
 mac/                          macOS 全自动刷新登录态工具（本仓库根目录共享）
 .github/workflows/ci.yml      CI
@@ -152,7 +152,7 @@ node tests/harness.js scripts/xmh_sign.js   # 行为测试
 
 `tests/harness.js` 用 Node `vm` 模拟 `$persistentStore` / `$httpClient` / `$notification` / `$request` / `$response`，覆盖请求捕获、social/ma 响应刷新 token、未捕获提醒、今日已签到、正常签到（含回查积分）、token 失效（A00004）、网络/网关抖动、列表缺字段、A00001 已签到、其他业务错误、Bark 推送（配置 / argument 覆盖 / 自托管路径 / 失败不阻塞）等 44 条断言。CI 在每次 push 和 PR 时跑语法检查、模块检查、行为测试与 mac 辅助脚本静态检查。
 
-维护提示：`surge/xmh-checkin.sgmodule` 同时服务 iOS 与 macOS，不要加 `#!system=ios`；Surge 的 `cronexp` 含空格必须用双引号包住。
+维护提示：`surge/xmh-checkin.sgmodule` 面向 Surge Mac，不要加 `#!system=ios`；Surge 的 `cronexp` 含空格必须用双引号包住。
 
 ## 免责声明
 

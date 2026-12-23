@@ -1,5 +1,5 @@
 #!name=星妈会每日签到
-#!desc=星妈会（飞鹤）小程序每日签到：积分页「立即签到」自动完成，零阻塞抓取登录态 + 定时检查（兼容 iOS Surge 与 Surge Mac）
+#!desc=星妈会（飞鹤）小程序每日签到（Surge Mac）：积分页「立即签到」自动完成，零阻塞抓取登录态 + 定时检查
 
 [Script]
 # 任意 momclub API 请求头里抓 authorization / UA / appversion（只存不发，立即放行）
