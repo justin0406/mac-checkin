@@ -179,7 +179,8 @@ def main():
         log("click xmh slot %d at (%d,%d)" % (idx, cx, cy))
         before = wc.token_sig("xmh_token")
         wc.helper("click", cx, cy)
-        for _ in range(30):
+        # 重启后首次冷启动小程序较慢：最多等 30s 让 token 刷新
+        for _ in range(60):
             time.sleep(0.5)
             if any(w.get("name") == "星妈会" for w in wc.windows()):
                 opened = True

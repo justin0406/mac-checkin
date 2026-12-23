@@ -125,8 +125,8 @@ def main():
         log("click mini program slot %d at (%d,%d)" % (idx, cx, cy))
         before = wc.token_sig("pp_pupu_token")
         wc.helper("click", cx, cy)
-        # 等待小程序窗口出现或 token 刷新（最多 12s）
-        for _ in range(24):
+        # 等待小程序窗口出现或 token 刷新（最多 30s；重启后首次冷启动可能超过 12s）
+        for _ in range(60):
             time.sleep(0.5)
             ws = wc.windows()
             if any(w.get("name") == "朴朴超市" for w in ws):
@@ -144,10 +144,11 @@ def main():
         navigate_to_mini_panel()
 
     if not opened and not refreshed and not green_found_any:
-        # 截图权限不可用时的兜底：朴朴超市是最近使用第一项
-        log("fallback: click slot 0 without detection")
+        # 截图权限不可用时的兜底：朴朴超市通常固定在“我的常用”第一项。
+        # 若未固定在那里，请授予屏幕录制权限，或把朴朴超市移到“我的常用”首位。
+        log("fallback: click 我的常用 slot 0 without detection")
         before = wc.token_sig("pp_pupu_token")
-        wc.helper("click", *wc.SLOT_CENTERS[0])
+        wc.helper("click", *wc.SLOT_CENTERS[wc.COMMON_FIRST_INDEX])
         for _ in range(20):
             time.sleep(0.5)
             if any(w.get("name") == "朴朴超市" for w in wc.windows()):

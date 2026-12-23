@@ -104,6 +104,7 @@ jobs:
           grep -q 'mkdir -p\|mkstemp\|new_shot_path' mac/wechat_common.py
           grep -q 'mkstemp' mac/wechat_common.py
           grep -q 'SCContentFilter(desktopIndependentWindow' mac/src/WeChatAuto.swift
+          grep -q 'NSApplication.shared' mac/src/WeChatAuto.swift
           grep -q 'axWindowList' mac/src/WeChatAuto.swift
           grep -q 'xml_escape' mac/install.sh
           grep -q 'WeChatAuto.src.sha256' mac/install.sh

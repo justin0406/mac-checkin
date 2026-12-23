@@ -131,7 +131,7 @@ if [ "$want_pupu" = "1" ] || [ "$want_xmh" = "1" ]; then
     exit 1
   fi
   if ! "$PYTHON_BIN" -c 'from PIL import Image' >/dev/null 2>&1; then
-    echo "⚠️  ${PYTHON_BIN} 未安装 Pillow：无法截图识别图标（将退化点击“最近使用”第一个图标）。" >&2
+    echo "⚠️  ${PYTHON_BIN} 未安装 Pillow：无法截图识别图标（将退化盲点“我的常用”第一个图标）。" >&2
     echo "    建议先执行：${PYTHON_BIN} -m pip install --user pillow" >&2
   fi
 fi
@@ -274,7 +274,7 @@ cat <<EOF
 
   1) 系统设置 → 隐私与安全性 → 辅助功能：添加并打开 ${APP}（必需，朴朴/星妈会需要）
   2) 系统设置 → 隐私与安全性 → 屏幕与系统录音：添加并打开 ${APP}（推荐；未授权时截图不可用，
-     窗口枚举会退回辅助功能 API，图标识别退化为盲点“最近使用”第一项）
+     窗口枚举会退回辅助功能 API，图标识别退化为盲点“我的常用”第一项）
   3) 确认 Surge Mac 已安装对应模块（pupu/surge/pupu_signin.sgmodule、xmh/surge/xmh-checkin.sgmodule、qc/surge/qc-checkin.sgmodule），
      开启增强模式与 MITM、Surge CA 已加入系统钥匙串并设为始终信任
   4) 朴朴/星妈会：在 Mac 微信里分别打开一次对应小程序（朴朴进「社群打卡领福利」页、星妈会看到「立即签到」）

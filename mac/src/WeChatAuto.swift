@@ -140,6 +140,10 @@ func listWindows() -> Int32 {
     return 0
 }
 func screenshot(_ path: String) -> Int32 {
+    // SCContentFilter(desktopIndependentWindow:) 依赖 CoreGraphics 会话已初始化；
+    // 纯命令行进程直接调用会触发 CGS_REQUIRE_INIT 断言崩溃，先初始化 NSApplication。
+    let nsApp = NSApplication.shared
+    nsApp.setActivationPolicy(.accessory)
     let sem = DispatchSemaphore(value: 0)
     var rc: Int32 = 1
     Task {

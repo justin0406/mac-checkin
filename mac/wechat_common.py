@@ -33,11 +33,16 @@ CLICK_LOGIN = (WX_X + 140, WX_Y + 276)
 CLICK_CHAT = (WX_X + 26, WX_Y + 123)
 CLICK_COMPASS = (WX_X + 26, WX_Y + 266)
 CLICK_MINI_ROW = (WX_X + 175, WX_Y + 266)
-SLOT_CENTERS = [(WX_X + 350 + int(72.5 * i), WX_Y + 151) for i in range(4)]
+
+# 小程序面板有两行图标：第 1 行“最近使用”（y≈151），第 2 行“我的常用”（y≈324）；
+# 朴朴可能被挤出最近使用前 4，但仍可在“我的常用”里被识别（例如 “朴”字绿色图标）。
+SLOT_COLS = (346, 422, 499, 574)
+SLOT_LOCAL_CENTERS = [(x, 151) for x in SLOT_COLS] + [(x, 324) for x in SLOT_COLS]
+SLOT_CENTERS = [(WX_X + x, WX_Y + y) for (x, y) in SLOT_LOCAL_CENTERS]
+COMMON_FIRST_INDEX = 4
 
 # WeChatAuto screenshot 现在只截微信主窗口（1x 逻辑像素，坐标相对窗口原点）；
 # 下面是 PIL 截图判断用的窗口本地坐标，不能再用屏幕绝对坐标。
-SLOT_LOCAL_CENTERS = [(350 + int(72.5 * i), 151) for i in range(4)]
 MINI_ROW_LOCAL = (100, 266)
 
 
