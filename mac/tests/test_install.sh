@@ -46,5 +46,6 @@ fi
 echo "[4] uninstall/备份逻辑静态检查"
 grep -q -- '--uninstall' "$ROOT/mac/install.sh" && echo "  PASS  mac/install.sh 支持 --uninstall" || { echo "  FAIL  缺少 uninstall"; fail=1; }
 grep -q -- '--uninstall' "$ROOT/sb/mac/install.sh" && echo "  PASS  sb/mac/install.sh 支持 --uninstall" || { echo "  FAIL  缺少 sb uninstall"; fail=1; }
+grep -q 'WeChatAuto.src.sha256' "$ROOT/mac/install.sh" && grep -q 'shasum -a 256' "$ROOT/mac/install.sh" && echo "  PASS  WeChatAuto 源码指纹变更自动重编译" || { echo "  FAIL  缺少源码指纹判断"; fail=1; }
 
 if [ "$fail" = 0 ]; then echo "✅ install tests passed"; else echo "❌ install tests failed"; exit 1; fi

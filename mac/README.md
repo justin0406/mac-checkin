@@ -38,7 +38,7 @@ bash mac/install.sh [范围] --uninstall   # 卸载所选范围（默认 all）�
 
 脚本会：
 
-1. 把辅助 App 编译并安装到 `/Applications/WeChatAuto.app`（**已存在则跳过**，不重编译不重签，避免 TCC 权限丢失）
+1. 把辅助 App 编译并安装到 `/Applications/WeChatAuto.app`（`Contents/Resources/WeChatAuto.src.sha256` 记录源码 SHA256；源码未变则跳过、保留 TCC 权限，源变更/旧版无指纹会自动重编译并提示重新授权；`--rebuild` 可强制）
 2. 把 `pupu_auto.py` / `xmh_auto.py` / `wechat_common.py` / `xmh_icon.png` / `watchdog.py` 按范围复制到 `~/Library/Application Support/WeChatAuto/`
 3. 按范围写入并加载 `~/Library/LaunchAgents/com.justin.pupu-auto.plist`、`com.justin.xmh-auto.plist`、`com.justin.checkin-watchdog.plist`；含 `sb` 时调用 `sb/mac/install.sh` 加载 `com.justin.sb-auto.plist` 并复用共享 `bark_url`
 4. plist 中的路径会做 XML 转义（支持含 `& < > " '` 的用户名/路径）；`--dry-run` 只打印安装范围计划，不写任何文件
@@ -48,7 +48,7 @@ bash mac/install.sh [范围] --uninstall   # 卸载所选范围（默认 all）�
 1. 系统设置 → 隐私与安全性 → **辅助功能**：添加并打开 `/Applications/WeChatAuto.app`（必需）
 2. 系统设置 → 隐私与安全性 → **屏幕与系统录音**：添加并打开 `/Applications/WeChatAuto.app`（推荐；未授权时 `CGWindowName` 为空，`windows` 会退回辅助功能 API 读取微信窗口标题/尺寸，截图仍不可用，图标识别会退化为盲点“最近使用”第一项）
 
-> 之后**不要重新编译或重签 `WeChatAuto.app`**；一旦换签名，macOS 会把权限视为新 App，需要在上面两处删除旧条目后重新添加。改 `pupu_auto.py` / `xmh_auto.py`（纯 Python）不会影响权限。
+> 正常升级只需运行 `bash mac/install.sh`：脚本会对比源码指纹，未变不会重编译；若 `WeChatAuto.swift` 有变更（或旧版 App 没有指纹文件）会自动重编译并重签，macOS 会把权限视为新 App，需要在上面两处删除旧条目后重新添加。只改纯 Python 文件不会影响权限。
 
 ## 验证
 

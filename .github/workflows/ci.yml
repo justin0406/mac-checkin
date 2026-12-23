@@ -106,6 +106,8 @@ jobs:
           grep -q 'SCContentFilter(desktopIndependentWindow' mac/src/WeChatAuto.swift
           grep -q 'axWindowList' mac/src/WeChatAuto.swift
           grep -q 'xml_escape' mac/install.sh
+          grep -q 'WeChatAuto.src.sha256' mac/install.sh
+          grep -q 'shasum -a 256' mac/install.sh
           grep -q 'wechat_common.py' mac/install.sh
           # 烧饼论坛：Stay 用户脚本地址与 LaunchAgent 名称
           grep -q 'mac-checkin/main/sb/sb-auto-signin.user.js' sb/mac/install.sh

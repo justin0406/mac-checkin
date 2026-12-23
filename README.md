@@ -50,7 +50,7 @@ bash mac/install.sh pupu       # 只安装/更新朴朴
 bash mac/install.sh xmh        # 只安装/更新星妈会
 bash mac/install.sh sb         # 只安装/更新烧饼论坛（调用 sb/mac/install.sh，不触碰 WeChatAuto）
 bash mac/install.sh watchdog   # 只安装/更新巡检 watchdog
-bash mac/install.sh all --rebuild   # 强制重编译 WeChatAuto.app（会重置权限，慎用）
+bash mac/install.sh all --rebuild   # 强制重编译 WeChatAuto.app（会重置权限，慎用；默认按源码指纹自动判断）
 bash mac/install.sh --uninstall     # 卸载全部 LaunchAgent 与复制到本机的脚本（保留日志/配置/App）
 ```
 

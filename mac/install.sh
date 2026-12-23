@@ -20,6 +20,7 @@ ONLY="all"
 REBUILD=0
 UNINSTALL=0
 DRY_RUN="${DRY_RUN:-0}"
+REBUILT=0
 
 usage() {
   cat <<'USAGE'
@@ -136,10 +137,22 @@ if [ "$want_pupu" = "1" ] || [ "$want_xmh" = "1" ]; then
 fi
 
 if [ "$want_pupu" = "1" ] || [ "$want_xmh" = "1" ]; then
+  SRC_HASH="$(shasum -a 256 "$MAC_DIR/src/WeChatAuto.swift" | awk '{print $1}')"
+  STAMP_FILE="$APP/Contents/Resources/WeChatAuto.src.sha256"
+  NEED_BUILD=0
   if [ ! -d "$APP" ] || [ "$REBUILD" = "1" ]; then
+    NEED_BUILD=1
+  elif [ ! -f "$STAMP_FILE" ] || [ "$(cat "$STAMP_FILE" 2>/dev/null || true)" != "$SRC_HASH" ]; then
+    NEED_BUILD=1
+    echo "==> WeChatAuto 源码已更新（或缺少源码指纹），需要重新编译"
+  fi
+  if [ "$NEED_BUILD" = "1" ]; then
+    if [ -d "$APP" ]; then
+      echo "⚠️  重新编译/重签 ${APP} 会重置已授予的辅助功能/屏幕录制权限，安装后需重新添加授权"
+    fi
     echo "==> 编译 WeChatAuto.app 到 ${APP}"
     rm -rf "$APP"
-    mkdir -p "$APP/Contents/MacOS"
+    mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
     cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -160,8 +173,10 @@ if [ "$want_pupu" = "1" ] || [ "$want_xmh" = "1" ]; then
 PLIST
     swiftc -O -o "$APP/Contents/MacOS/WeChatAuto" "$MAC_DIR/src/WeChatAuto.swift"
     codesign --force --deep --sign - "$APP"
+    printf '%s\n' "$SRC_HASH" > "$STAMP_FILE"
+    REBUILT=1
   else
-    echo "==> 已存在 ${APP}，跳过编译（重新编译/签名会重置辅助功能与屏幕录制授权；确需重编请加 --rebuild）"
+    echo "==> ${APP} 源码指纹一致，跳过编译（保留已授予的辅助功能与屏幕录制权限）"
   fi
 fi
 
@@ -247,6 +262,10 @@ fi
 if [ "$want_sb" = "1" ]; then
   echo "==> 安装烧饼论坛自动任务（Safari + Stay）"
   bash "$REPO_DIR/sb/mac/install.sh"
+fi
+
+if [ "$REBUILT" = "1" ]; then
+  echo "⚠️  本次重新编译了 ${APP}：如已授权过，请到系统设置删除旧授权条目后重新添加。"
 fi
 
 cat <<EOF
