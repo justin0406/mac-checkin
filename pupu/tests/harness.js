@@ -55,7 +55,10 @@ function makeServer(opts) {
           return { body: JSON.stringify({ errcode: opts.clockErrcode, errmsg: opts.clockErrmsg || '', data: {} }) };
         }
         const t = tasks.find((x) => x.task_id === id);
-        if (t) t.check_in_lock = true;
+        if (t) {
+          t.check_in_lock = true;
+          if (opts.clockStatus !== undefined) t.task_status = opts.clockStatus;
+        }
         return { body: JSON.stringify({ errcode: 0, data: { receive_reward_type: 10 } }) };
       }
       if (method === 'PUT' && url.indexOf('/reward') >= 0) {
@@ -175,6 +178,25 @@ const day = today();
   check('r2 无重复 POST', s3.clocks.filter((x) => x === 't1').length === 1, s3.clocks);
   check('r2 服务端确认后写 KD', e3b.store.pp_done === day, e3b.store);
   check('r2 无重复通知', e3b.notifications.length === 0, e3b.notifications);
+
+  // 3b 成功打卡后服务端状态变 30：下一轮只写 KD，不再重复推活动级「今日已打卡」
+  console.log('\n[3b] 打卡成功后服务端确认：不重复发「今日已打卡」');
+  const s3b = makeServer({ tasks: [T('t1', 0, false)], clockStatus: 30 });
+  const e3b1 = makeEnv({ store: seededStore(), server: s3b });
+  await run(e3b1, '确认r1');
+  check('r1 打卡成功通知 1 条', e3b1.notifications.length === 1 && /打卡成功/.test(e3b1.notifications[0].t), e3b1.notifications);
+  check('r1 未写 KD', !e3b1.store.pp_done, e3b1.store);
+  const e3b2 = makeEnv({ store: cloneStore(e3b1.store), server: s3b });
+  await run(e3b2, '确认r2');
+  check('r2 服务端确认后写 KD', e3b2.store.pp_done === day, e3b2.store.pp_done);
+  check('r2 不再重复推「今日已打卡」', e3b2.notifications.length === 0, e3b2.notifications);
+
+  // 3c 当天没有任务级通知（如用户手动签到）：仍补发一条活动级「今日已打卡」
+  console.log('\n[3c] 无任务级通知时补发活动级「今日已打卡」');
+  const s3c = makeServer({ tasks: [T('t1', 30, true)] });
+  const e3c = makeEnv({ store: seededStore(), server: s3c });
+  await run(e3c, '组通知兜底');
+  check('补发 1 条「今日已打卡」汇总', e3c.notifications.length === 1 && /今日已打卡/.test(e3c.notifications[0].t) && /第 1 天已完成/.test(e3c.notifications[0].b), e3c.notifications);
 
   // 4 后解锁任务不被挡：run1 只成功 t1（旧代码会写 KD → t2 漏打）
   console.log('\n[4] 新增/后解锁任务不被早退挡住');

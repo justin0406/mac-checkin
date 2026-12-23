@@ -80,7 +80,7 @@ $done();
 
 ```bash
 node --check pupu/scripts/pupu_signin.js
-node pupu/tests/harness.js pupu/scripts/pupu_signin.js     # 42 条断言
+node pupu/tests/harness.js pupu/scripts/pupu_signin.js     # 47 条断言
 
 node --check xmh/scripts/xmh_sign.js
 node xmh/tests/harness.js xmh/scripts/xmh_sign.js          # 44 条断言

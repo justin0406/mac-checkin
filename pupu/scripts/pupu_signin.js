@@ -63,7 +63,7 @@
  *   注意：拦截阶段的「凭据已获取」通知为保证零阻塞只发本地通知；其余 cron 结果通知会同步推 Bark。
  */
 
-var VER = "5.8";
+var VER = "5.9";
 var API = "https://j1.pupuapi.com";
 var TK = "pp_pupu_token";     // Authorization: Bearer ...
 var GK = "pp_pupu_gid";       // 活动 task_group_id
@@ -98,6 +98,11 @@ function markTaskDone(id) {
   var ids = (v[0] === t && v[1]) ? v[1].split(",").filter(Boolean) : [];
   if (ids.indexOf(String(id)) < 0) ids.push(String(id));
   wr(KT, t + "|" + ids.join(","));
+}
+// 今天是否已经发过任务级通知（打卡成功 / 任务已完成）
+function hasTaskNotifyToday() {
+  var v = (rd(KT) || "").split("|");
+  return v[0] === today() && !!(v[1] || "");
 }
 
 // 日志只记字段存在性，不输出 token / 用户标识 / 完整上下文
@@ -337,8 +342,14 @@ function signin(finish) {
       if (allDoneToday) {
         markToday(KD);
         if (doneCnt > 0) {
-          log("all done today");
-          notify("今日已打卡", (d.task_group_name || "朴朴") + " 第 " + doneCnt + " 天已完成");
+          // 当天已发过任务级通知（打卡成功/任务已完成）时不再重复推活动级「今日已打卡」；
+          // 仅在没有任何任务级通知（例如用户已在手机小程序里手动签到）时补发一条汇总。
+          if (hasTaskNotifyToday()) {
+            log("all done today (task notification already sent, skip group summary)");
+          } else {
+            log("all done today");
+            notify("今日已打卡", (d.task_group_name || "朴朴") + " 第 " + doneCnt + " 天已完成");
+          }
         } else {
           log("all locked/done today (cumulative)");
         }
