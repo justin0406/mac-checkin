@@ -17,6 +17,16 @@ jobs:
         with:
           node-version: 22
 
+      - name: 敏感信息静态检查
+        run: |
+          set -euo pipefail
+          # 禁止把真实微信小程序 AppID / Bark 设备地址（含长 key）/ 真实 token 写进仓库；
+          # 测试与文档一律使用占位符或明显假值（如 wxAPPID_PLACEHOLDER、KeyPupu123）。
+          if grep -rnE 'wx[0-9a-f]{16}|api\.day\.app/[A-Za-z0-9_-]{20,}' --exclude-dir=.git .; then
+            echo "发现疑似真实微信 AppID / Bark 设备密钥，请改用占位符" >&2
+            exit 1
+          fi
+
       - name: 语法检查
         run: |
           node --check pupu/scripts/pupu_signin.js

@@ -133,7 +133,7 @@ const day = today();
   const e1 = makeEnv({
     request: {
       method: 'GET', url: 'https://momclub.feihe.com/capis/c/activity/todo/list?includeTasks=true',
-      headers: { Authorization: TOKEN, 'User-Agent': 'MacWechatTestUA', appversion: '2.2.365' },
+      headers: { Authorization: TOKEN, 'User-Agent': 'MacWechatTestUA', appversion: '2.2.365', Referer: 'https://servicewechat.com/wxTEST/207/page-frame.html' },
     },
   });
   await run(e1);
@@ -141,7 +141,7 @@ const day = today();
   check('无通知', e1.notifications.length === 0, e1.notifications);
   check('token 已存', e1.store.xmh_token === TOKEN, e1.store.xmh_token);
   const ctx1 = JSON.parse(e1.store.xmh_ctx || '{}');
-  check('ctx 存 UA 与 appversion', ctx1.ua === 'MacWechatTestUA' && ctx1.appversion === '2.2.365', ctx1);
+  check('ctx 存 UA / appversion / referer', ctx1.ua === 'MacWechatTestUA' && ctx1.appversion === '2.2.365' && ctx1.referer === 'https://servicewechat.com/wxTEST/207/page-frame.html', ctx1);
   check('日志不外泄 token', true);
 
   // 1b 响应捕获 social/ma 新 token

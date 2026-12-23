@@ -32,7 +32,7 @@
  ************************************************************/
 
 const BASE = 'https://momclub.feihe.com';
-const REFERER = 'https://servicewechat.com/APPID_PLACEHOLDER/207/page-frame.html';
+const REFERER_FALLBACK = 'https://servicewechat.com/';
 const UA_FALLBACK = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 ' +
   '(KHTML, like Gecko) Chrome/144.0.0.0 Safari/537.36 MicroMessenger/7.0.20.1781(0x6700143B) ' +
   'NetType/WIFI MiniProgramEnv/Mac MacWechat/WMPF MacWechat/3.8.7(0x13080712) ' +
@@ -128,22 +128,29 @@ function notifyOnce(key, t, s, b) {
 // ---------------- 捕获模式（零阻塞，只存不发） ----------------
 function captureRequest() {
   const h = ($request && $request.headers) || {};
-  let token = '', ua = '', appver = '';
+  let token = '', ua = '', appver = '', referer = '';
   for (const k in h) {
     const lk = k.toLowerCase();
     if (lk === 'authorization') token = String(h[k] || '').trim();
     else if (lk === 'user-agent') ua = String(h[k] || '').trim();
     else if (lk === 'appversion') appver = String(h[k] || '').trim();
+    else if (lk === 'referer') referer = String(h[k] || '').trim();
   }
-  // accessToken 是 UUID；过滤掉空值/异常占位串
-  if (token && /^[A-Za-z0-9-]{8,64}$/.test(token) && read(KEY_TOKEN) !== token) {
+  // accessToken 是 UUID；过滤掉空值/异常占位串。
+  // 只在尚无存档时由请求头播种：打开小程序时 social/ma 响应会换新 token，
+  // 若允许请求头覆盖，晚到的旧 token 请求可能把新 token 覆盖回旧值。
+  if (token && /^[A-Za-z0-9-]{8,64}$/.test(token) && !read(KEY_TOKEN)) {
     write(KEY_TOKEN, token);
     log('capture: token saved (len=' + token.length + ')');
   }
-  if (ua || appver) {
+  if (ua || appver || referer) {
     const old = jparse(read(KEY_CTX)) || {};
-    const next = { ua: ua || old.ua || '', appversion: appver || old.appversion || '' };
-    if (next.ua !== (old.ua || '') || next.appversion !== (old.appversion || '')) {
+    const next = {
+      ua: ua || old.ua || '',
+      appversion: appver || old.appversion || '',
+      referer: referer || old.referer || '',
+    };
+    if (next.ua !== (old.ua || '') || next.appversion !== (old.appversion || '') || next.referer !== (old.referer || '')) {
       write(KEY_CTX, JSON.stringify(next));
     }
   }
@@ -171,7 +178,7 @@ function http(method, path, body) {
       'appversion': ctx.appversion || APPVERSION_FALLBACK,
       'xweb_xhr': '1',
       'accept': '*/*',
-      'referer': REFERER,
+      'referer': ctx.referer || REFERER_FALLBACK,
       'user-agent': ctx.ua || UA_FALLBACK,
     };
     const opt = { url: BASE + path, headers: headers };
