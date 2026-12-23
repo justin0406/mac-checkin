@@ -31,7 +31,7 @@ echo "[3] XML 转义"
 . "$ROOT/mac/install_lib.sh"
 check_eq "xml_escape 特殊字符" "$(xml_escape 'a&b<c>d"e'\''f')" 'a&amp;b&lt;c&gt;d&quot;e&apos;f'
 # 转义后的字符串必须是合法 plist 文本
-TMP="$(mktemp -t mac-checkin-test).plist"
+TMP="$(mktemp "${TMPDIR:-/tmp}/mac-checkin-test.XXXXXX")"
 trap 'rm -f "$TMP"' EXIT
 cat > "$TMP" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
