@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """wechat_common / xmh_auto 的公共逻辑测试（临时文件，不触碰真实微信/Surge）。"""
 import importlib.util
+import json
 import os
 import pathlib
 import sys
@@ -145,15 +146,18 @@ class NavigateToMiniPanelTest(unittest.TestCase):
 
 
 class WaitOpenOrTokenTest(unittest.TestCase):
-    """假时钟：sleep 推进虚拟时间，不真实等待。"""
+    """假时钟：sleep 推进虚拟时间，不真实等待。
+    MC-13 后 wait_open_or_token 先尝试 Swift wait-window；这里让 helper 返回旧版助手的
+    rc=1（不支持该子命令），以覆盖 Python 回退轮询路径。Swift 路径见 WaitWindowSwiftTest。"""
 
     def setUp(self):
-        self.saved = (wc.windows, wc.token_sig, wc.time.sleep, wc.time.time)
+        self.saved = (wc.windows, wc.token_sig, wc.time.sleep, wc.time.time, wc.helper)
         self.calls = []
         self.now = 1000.0
+        wc.helper = lambda *a, **k: (1, "usage: WeChatAuto trustcheck|...", "")
 
     def tearDown(self):
-        wc.windows, wc.token_sig, wc.time.sleep, wc.time.time = self.saved
+        wc.windows, wc.token_sig, wc.time.sleep, wc.time.time, wc.helper = self.saved
 
     def _fake(self, window_at, token_at, name="朴朴超市"):
         state = {"poll": 0}
@@ -199,6 +203,170 @@ class WaitOpenOrTokenTest(unittest.TestCase):
         opened, refreshed = wc.wait_open_or_token("星妈会", "xmh_token", ("old", 0), timeout=10.0, grace=0.0, step=0.5)
         self.assertEqual((opened, refreshed), (True, False))
         self.assertEqual(self.calls.count("sleep"), 1)
+
+
+class WaitWindowSwiftTest(unittest.TestCase):
+    """MC-13：wait-window / windows --brief 优先走 Swift 单进程，旧版助手回退 Python 轮询。"""
+
+    def setUp(self):
+        self.saved = (wc.helper, wc.windows, wc.token_sig, wc.time.sleep, wc.time.time)
+        self.calls = []
+        self.now = 2000.0
+        wc.time.sleep = lambda s: setattr(self, "now", self.now + s)
+        wc.time.time = lambda: self.now
+
+    def tearDown(self):
+        wc.helper, wc.windows, wc.token_sig, wc.time.sleep, wc.time.time = self.saved
+
+    def test_wait_open_or_token_uses_single_wait_window_helper(self):
+        def fake_helper(*args, **kw):
+            self.calls.append((args, kw))
+            return 0, json.dumps({"opened": True, "refreshed": False, "elapsed_ms": 1600}), ""
+
+        wc.helper = fake_helper
+        wc.windows = lambda *a, **k: self.fail("Swift 路径不应再轮询 windows()")
+        wc.token_sig = lambda key: ("old", 0)
+        opened, refreshed = wc.wait_open_or_token("朴朴超市", "pp_pupu_token", ("old", 0),
+                                                  timeout=30.0, grace=1.5, step=0.5)
+        self.assertEqual((opened, refreshed), (True, False))
+        self.assertEqual(len(self.calls), 1, "只 spawn 一次助手")
+        args, kw = self.calls[0]
+        self.assertEqual(args[:6], ("wait-window", "朴朴超市", "30000", "--grace", "1500", "--step"))
+        self.assertEqual(args[6], "500")
+        self.assertEqual(args[7], "--token-file")
+        self.assertTrue(args[8].endswith("pp_pupu_token"))
+        self.assertGreaterEqual(kw.get("timeout"), 30)
+        self.assertEqual(self.calls[0][0], args)
+
+    def test_refreshed_flag_and_token_sig_cross_check(self):
+        wc.windows = lambda *a, **k: []
+        wc.token_sig = lambda key: ("old", 0)
+        wc.helper = lambda *a, **k: (0, json.dumps({"opened": False, "refreshed": True, "elapsed_ms": 500}), "")
+        self.assertEqual(wc.wait_open_or_token("星妈会", "xmh_token", ("old", 0)), (False, True))
+        # Swift 未察觉但 Python token_sig 与 before 不同：以 Python 复核为准
+        wc.helper = lambda *a, **k: (0, json.dumps({"opened": True, "refreshed": False, "elapsed_ms": 500}), "")
+        wc.token_sig = lambda key: ("new", 0)
+        self.assertEqual(wc.wait_open_or_token("星妈会", "xmh_token", ("old", 0)), (True, True))
+
+    def test_old_helper_without_wait_window_falls_back_to_polling(self):
+        def fake_helper(*args, **kw):
+            self.calls.append(args)
+            return 1, "usage: WeChatAuto trustcheck|...", ""
+
+        wc.helper = fake_helper
+        wc.token_sig = lambda key: ("old", 0)
+        polls = {"n": 0}
+
+        def fake_windows():
+            polls["n"] += 1
+            return [{"name": "朴朴超市"}] if polls["n"] >= 1 else []
+
+        wc.windows = fake_windows
+        opened, refreshed = wc.wait_open_or_token("朴朴超市", "pp_pupu_token", ("old", 0), timeout=30.0, grace=1.5, step=0.5)
+        self.assertEqual((opened, refreshed), (True, False))
+        self.assertLess(self.now - 2000.0, 3.0, "回退路径仍在 1.5s 宽限后退出")
+        self.assertEqual(self.calls[0][0], "wait-window", "先尝试一次 wait-window 再回退")
+        self.assertGreaterEqual(polls["n"], 2)
+
+    def test_invalid_wait_window_output_falls_back(self):
+        wc.helper = lambda *a, **k: (0, "not json", "")
+        wc.token_sig = lambda key: ("new", 0)
+        wc.windows = lambda: []
+        opened, refreshed = wc.wait_open_or_token("朴朴超市", "pp_pupu_token", ("old", 0), timeout=2.0, grace=1.5, step=0.5)
+        self.assertEqual((opened, refreshed), (False, True))
+        self.assertEqual(self.now - 2000.0, 0.5, "回退到 Python 轮询后首轮即发现 token 变化")
+
+    def test_windows_brief_passes_flag_and_parses(self):
+        def fake_helper(*args, **kw):
+            self.calls.append(args)
+            return 0, json.dumps([{"owner": "微信", "name": "朴朴超市", "pid": 5}]), ""
+
+        wc.helper = fake_helper
+        self.assertEqual(wc.windows(brief=True), [{"owner": "微信", "name": "朴朴超市", "pid": 5}])
+        self.assertEqual(self.calls[-1], ("windows", "--brief"))
+        wc.windows()
+        self.assertEqual(self.calls[-1], ("windows",))
+
+    def test_windows_brief_falls_back_when_helper_rejects_flag(self):
+        def fake_helper(*args, **kw):
+            self.calls.append(args)
+            if "--brief" in args:
+                return 1, "usage: WeChatAuto ...", ""
+            return 0, json.dumps([{"owner": "微信", "name": "微信", "pid": 5, "w": 646, "h": 570}]), ""
+
+        wc.helper = fake_helper
+        data = wc.windows(brief=True)
+        self.assertEqual(data[0]["name"], "微信")
+        self.assertEqual([c for c in self.calls], [("windows", "--brief"), ("windows",)])
+
+    def test_wait_for_window_swift_and_fallback_marker(self):
+        def fake_helper(*args, **kw):
+            self.calls.append((args, kw))
+            return 0, json.dumps({"opened": True, "refreshed": False, "elapsed_ms": 300}), ""
+
+        wc.helper = fake_helper
+        self.assertTrue(wc.wait_for_window("微信", timeout=15.0, min_width=400))
+        args, kw = self.calls[0]
+        self.assertEqual(args[:3], ("wait-window", "微信", "15000"))
+        self.assertIn("--min-width", args)
+        self.assertEqual(args[args.index("--min-width") + 1], "400")
+        self.assertGreaterEqual(kw.get("timeout"), 15)
+        wc.helper = lambda *a, **k: (1, "usage", "")
+        self.assertIsNone(wc.wait_for_window("微信", timeout=12.0))
+
+    def test_ensure_wechat_uses_wait_window_instead_of_polling(self):
+        saved_extra = (wc.wx_pid, wc.run)
+        state = {"n": 0}
+        helper_calls = []
+        window_calls = []
+
+        def fake_windows(*a, **k):
+            window_calls.append(a)
+            state["n"] += 1
+            return [] if state["n"] == 1 else [{"name": "微信", "w": 646, "h": 570}]
+
+        def fake_helper(*args, **kw):
+            helper_calls.append(args)
+            if args and args[0] == "wait-window":
+                return 0, json.dumps({"opened": True, "refreshed": False, "elapsed_ms": 300}), ""
+            return 0, "", ""
+
+        wc.wx_pid = lambda: 4242
+        wc.run = lambda *a, **k: (0, "", "")
+        wc.windows = fake_windows
+        wc.helper = fake_helper
+        try:
+            rc = wc.ensure_wechat(lambda m: None)
+        finally:
+            wc.wx_pid, wc.run = saved_extra
+        self.assertEqual(rc, 4242)
+        waited = [c for c in helper_calls if c and c[0] == "wait-window"]
+        self.assertEqual(len(waited), 1)
+        self.assertEqual(waited[0][:3], ("wait-window", "微信", "12000"))
+        self.assertEqual(len(window_calls), 2, "初始 1 次 + 打开后 1 次，不再 24 次轮询")
+
+    def test_ensure_wechat_falls_back_when_wait_window_unsupported(self):
+        saved_extra = (wc.wx_pid, wc.run)
+        state = {"n": 0}
+        logical = {"t": 0.0}
+        wc.time.sleep = lambda s: logical.__setitem__("t", logical["t"] + s)
+        wc.time.time = lambda: logical["t"]
+
+        def fake_windows(*a, **k):
+            state["n"] += 1
+            return [] if state["n"] <= 3 else [{"name": "微信", "w": 646, "h": 570}]
+
+        wc.wx_pid = lambda: 4242
+        wc.run = lambda *a, **k: (0, "", "")
+        wc.windows = fake_windows
+        wc.helper = lambda *a, **k: (1, "usage", "")
+        try:
+            rc = wc.ensure_wechat(lambda m: None)
+        finally:
+            wc.wx_pid, wc.run = saved_extra
+        self.assertEqual(rc, 4242)
+        self.assertEqual(state["n"], 4, "旧版助手：初始 1 次 + 回退轮询 3 次")
+        self.assertEqual(logical["t"], 1.5)
 
 
 class AcquireLockTest(unittest.TestCase):
@@ -277,7 +445,7 @@ class RunMiniappTaskTest(unittest.TestCase):
         wc.time.sleep = lambda s: setattr(self, "now", self.now + s)
         wc.time.time = lambda: self.now
         wc.ensure_wechat = lambda log: 4242
-        wc.windows = lambda: []
+        wc.windows = lambda *a, **k: []
         wc.activate_wechat = lambda pid=None: None
         wc.navigate_to_mini_panel = lambda log, pid, fn: self.events.append("navigate")
         wc.mini_row_state = lambda log=None, prefix="wechat-auto-": True
@@ -289,6 +457,10 @@ class RunMiniappTaskTest(unittest.TestCase):
             if args and args[0] == "close":
                 self.closed.append(tuple(args[1:]))
                 return 0, "closed=1", ""
+            if args and args[0] == "windows":
+                return 0, "[]", ""
+            if args and args[0] == "wait-window":
+                return 0, json.dumps({"opened": True, "refreshed": False, "elapsed_ms": 250}), ""
             return 0, "", ""
 
         wc.helper = fake_helper
@@ -420,7 +592,7 @@ class RunMiniappTaskTest(unittest.TestCase):
 
     def test_opened_without_token_change_returns_well_under_30s(self):
         wc.wait_open_or_token = self.saved["wait_open_or_token"]
-        wc.windows = lambda: [{"name": "朴朴超市"}]
+        wc.windows = lambda *a, **k: [{"name": "朴朴超市"}]
         wc.store_read = lambda key: "2026-12-27" if key == "pp_done" else ""
         wc.surge_cron = lambda name: (0, "pupu_signin ok")
         started = self.now
@@ -431,6 +603,8 @@ class RunMiniappTaskTest(unittest.TestCase):
         joined = "\n".join(self.logs)
         self.assertIn("mini program opened=True token_refreshed=False", joined)
         self.assertEqual(self.closed[-1], (4242, "朴朴超市"))
+        self.assertTrue(any(c and c[0] == "wait-window" for c in self.helper_calls),
+                        "主流程等待窗口走 wait-window 单进程，而不是每 0.5s 轮询")
 
 
 class MainFlowTest(unittest.TestCase):
