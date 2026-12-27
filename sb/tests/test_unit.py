@@ -72,6 +72,23 @@ class ParseStatsTest(unittest.TestCase):
         self.assertIn("累计 81 天", body)
 
 
+class LockTest(unittest.TestCase):
+    def test_flock_is_exclusive_per_lock_file(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "sb.lock")
+            fd1 = sb_auto.acquire_lock(path)
+            self.assertIsNotNone(fd1)
+            self.assertIsNone(sb_auto.acquire_lock(path), "第二实例拿不到同一把锁")
+            fd2 = sb_auto.acquire_lock(os.path.join(d, "other.lock"))
+            self.assertIsNotNone(fd2, "不同锁文件互不影响")
+            os.close(fd1)
+            fd3 = sb_auto.acquire_lock(path)
+            self.assertIsNotNone(fd3, "释放后应可重新获取")
+            os.close(fd2)
+            os.close(fd3)
+
+
 class MiscTest(unittest.TestCase):
     def test_is_sb_url(self):
         self.assertTrue(sb_auto.is_sb_url("https://sb.sb/checkin/"))

@@ -4,6 +4,7 @@
 由 mac/install.sh 复制到 ~/Library/Application Support/WeChatAuto/，
 pupu_auto.py 与 xmh_auto.py 直接 import wechat_common。
 """
+import fcntl
 import hashlib
 import json
 import os
@@ -152,6 +153,59 @@ def surge_cron(script_name):
         return 0, d.get("output", "")
     except Exception as e:
         return 1, str(e)
+
+
+def acquire_lock(name, lock_dir=None):
+    """非阻塞进程互斥锁（flock）：拿到返回 fd（进程存活期间保持打开），已被占用返回 None。
+    朴朴与星妈会共用同一把 UI 锁，避免重叠运行互相踩坐标/关窗；
+    进程退出（含被杀）时内核自动释放。测试可用 CHECKIN_LOCK_DIR 指向临时目录。"""
+    directory = lock_dir or os.environ.get("CHECKIN_LOCK_DIR") or os.path.join(
+        HOME, "Library", "Application Support", "WeChatAuto"
+    )
+    try:
+        os.makedirs(directory, exist_ok=True)
+        fd = os.open(os.path.join(directory, name + ".lock"), os.O_CREAT | os.O_RDWR, 0o600)
+    except OSError:
+        return None
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        return None
+    return fd
+
+
+def release_lock(fd):
+    if fd is None:
+        return
+    try:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+    except OSError:
+        pass
+    try:
+        os.close(fd)
+    except OSError:
+        pass
+
+
+def wait_open_or_token(window_name, token_key, before, timeout=30.0, grace=1.5, step=0.5):
+    """点击小程序图标后等待窗口出现或 token 刷新（最多 timeout 秒）。
+    已打开但 token 未变化（同一天内重复打开时缓存登录态）时，再等 grace 秒即返回，
+    不再空跑满 timeout；token 刷新判定优先于已打开宽限。返回 (opened, refreshed)。"""
+    opened = False
+    opened_at = None
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        time.sleep(step)
+        if any(w.get("name") == window_name for w in windows()):
+            opened = True
+            if opened_at is None:
+                opened_at = time.time()
+        if token_sig(token_key) != before:
+            return opened, True
+        if opened_at is not None and time.time() - opened_at >= grace:
+            break
+    return opened, False
 
 
 def new_shot_path(prefix="wechat-auto-"):

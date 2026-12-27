@@ -81,6 +81,9 @@ def main():
     if not force and wc.store_read("pp_done") == day:
         log("already done today (%s), skip" % day)
         return 0
+    if wc.acquire_lock("ui") is None:
+        log("another UI run is active, skip")
+        return 0
 
     pid = wc.ensure_wechat(log)
     if not pid:
@@ -125,19 +128,11 @@ def main():
         log("click mini program slot %d at (%d,%d)" % (idx, cx, cy))
         before = wc.token_sig("pp_pupu_token")
         wc.helper("click", cx, cy)
-        # 等待小程序窗口出现或 token 刷新（最多 30s；重启后首次冷启动可能超过 12s）
-        for _ in range(60):
-            time.sleep(0.5)
-            ws = wc.windows()
-            if any(w.get("name") == "朴朴超市" for w in ws):
-                opened = True
-            if wc.token_sig("pp_pupu_token") != before:
-                refreshed = True
-                log("token refreshed (md5/mtime changed)")
-                break
-            if opened:
-                # 已打开但 token 未变化（同一天内重复打开时缓存登录态），再等 1s 即可
-                pass
+        # 等待小程序窗口出现或 token 刷新（最多 30s；重启后首次冷启动可能超过 12s）；
+        # 已打开但 token 未变化（同一天内重复打开时缓存登录态），再等 1.5s 即可
+        opened, refreshed = wc.wait_open_or_token("朴朴超市", "pp_pupu_token", before)
+        if refreshed:
+            log("token refreshed (md5/mtime changed)")
         if opened or refreshed:
             break
         log("attempt %d did not open mini program, retry navigating" % (attempt + 1))
@@ -149,15 +144,9 @@ def main():
         log("fallback: click 我的常用 slot 0 without detection")
         before = wc.token_sig("pp_pupu_token")
         wc.helper("click", *wc.SLOT_CENTERS[wc.COMMON_FIRST_INDEX])
-        for _ in range(20):
-            time.sleep(0.5)
-            if any(w.get("name") == "朴朴超市" for w in wc.windows()):
-                opened = True
-            if wc.token_sig("pp_pupu_token") != before:
-                refreshed = True
-                break
-            if opened:
-                break
+        opened, refreshed = wc.wait_open_or_token(
+            "朴朴超市", "pp_pupu_token", before, timeout=10.0, grace=0.0
+        )
 
     if not opened and not refreshed:
         log("FAIL: could not open 朴朴超市 mini program via UI")
@@ -168,6 +157,9 @@ def main():
     time.sleep(2.0)
     for i in range(3):
         rc, out = wc.surge_cron("pupu_signin_cron")
+        if rc != 0:
+            log("cron%d error: %s" % (i + 1, out[:160]))
+            break
         for line in out.splitlines():
             if "pupu_signin" in line:
                 log("cron%d: %s" % (i + 1, line.strip()))

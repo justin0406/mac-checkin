@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """mac/watchdog.py 纯逻辑单元测试（临时目录，不触碰真实签到状态/网络）。"""
+import contextlib
 import datetime
 import importlib.util
+import io
 import json
 import os
 import pathlib
@@ -104,6 +106,41 @@ class ParseBarkTest(unittest.TestCase):
         self.assertEqual(wd.parse_bark("https://api.day.app/KeyOnly987"), {"server": "https://api.day.app", "key": "KeyOnly987"})
         self.assertEqual(wd.parse_bark("bark=https%3A%2F%2Fbark.example.com%2Fbark%2Fnewkey"), {"server": "https://bark.example.com/bark", "key": "newkey"})
         self.assertIsNone(wd.parse_bark(""))
+
+
+class JsonModeTest(unittest.TestCase):
+    def test_json_mode_is_pure_and_does_not_push_bark(self):
+        rep = {
+            "local_day": "2026-01-05",
+            "utc_day": "2026-01-05",
+            "tasks": [],
+            "missing": ["朴朴"],
+            "trust": {"ok": True, "ax": True, "screen": True, "error": ""},
+            "warnings": [],
+            "alert": True,
+        }
+        pushed = []
+        saved = (wd.collect, wd.bark_push, wd.LOG_FILE, wd.DRY_RUN_MODE, wd.JSON_MODE)
+
+        def fake_collect():
+            wd.log("collect note")  # --json 模式下日志应走 stderr
+            return rep
+
+        with tempfile.TemporaryDirectory() as d:
+            wd.LOG_FILE = os.path.join(d, "watchdog.log")
+            wd.collect = fake_collect
+            wd.bark_push = lambda *a, **k: pushed.append(a) or True
+            out, err = io.StringIO(), io.StringIO()
+            try:
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    rc = wd.main(["--json"])
+            finally:
+                wd.collect, wd.bark_push, wd.LOG_FILE, wd.DRY_RUN_MODE, wd.JSON_MODE = saved
+        self.assertEqual(rc, 0)
+        parsed = json.loads(out.getvalue())  # stdout 必须是纯 JSON
+        self.assertEqual(parsed["missing"], ["朴朴"])
+        self.assertEqual(pushed, [], "--json 模式不推 Bark")
+        self.assertIn("collect note", err.getvalue())  # 日志改走 stderr
 
 
 if __name__ == "__main__":

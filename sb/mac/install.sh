@@ -69,7 +69,7 @@ PYTHON_X=$(xml_escape "$PYTHON_BIN")
 SCRIPT_X=$(xml_escape "$INSTALL_DIR/sb_auto.py")
 OUTLOG_X=$(xml_escape "$HOME/Library/Logs/sb-auto.launchd.log")
 ERRLOG_X=$(xml_escape "$HOME/Library/Logs/sb-auto.launchd.err.log")
-cat > "$PLIST" <<EOF
+cat > "$PLIST.new" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -98,9 +98,8 @@ cat > "$PLIST" <<EOF
 </dict>
 </plist>
 EOF
-plutil -lint "$PLIST" >/dev/null
-launchctl bootout "gui/$(id -u)/${LABEL}" 2>/dev/null || true
-launchctl bootstrap "gui/$(id -u)" "$PLIST"
+plutil -lint "$PLIST.new" >/dev/null
+reload_launch_agent "$LABEL" "$PLIST"
 
 cat <<EOF
 

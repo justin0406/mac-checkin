@@ -100,6 +100,92 @@ class MiniRowStateTest(unittest.TestCase):
                 os.environ["WECHAT_AUTO_SHOT"] = old_env
 
 
+class WaitOpenOrTokenTest(unittest.TestCase):
+    """假时钟：sleep 推进虚拟时间，不真实等待。"""
+
+    def setUp(self):
+        self.saved = (wc.windows, wc.token_sig, wc.time.sleep, wc.time.time)
+        self.calls = []
+        self.now = 1000.0
+
+    def tearDown(self):
+        wc.windows, wc.token_sig, wc.time.sleep, wc.time.time = self.saved
+
+    def _fake(self, window_at, token_at, name="朴朴超市"):
+        state = {"poll": 0}
+
+        def fake_sleep(step):
+            self.calls.append("sleep")
+            self.now += step
+
+        def fake_windows():
+            state["poll"] += 1
+            self.calls.append("windows")
+            return [{"name": name}] if window_at is not None and state["poll"] >= window_at else []
+
+        wc.time.sleep = fake_sleep
+        wc.time.time = lambda: self.now
+        wc.windows = fake_windows
+        wc.token_sig = lambda _key: ("new", 0) if token_at is not None and state["poll"] >= token_at else ("old", 0)
+
+    def test_opened_without_token_change_breaks_after_grace(self):
+        self._fake(window_at=1, token_at=None)
+        started = self.now
+        opened, refreshed = wc.wait_open_or_token("朴朴超市", "pp_pupu_token", ("old", 0), timeout=30.0, grace=1.5, step=0.5)
+        self.assertEqual((opened, refreshed), (True, False))
+        elapsed = self.now - started
+        self.assertGreaterEqual(elapsed, 1.5)
+        self.assertLess(elapsed, 3.0, "已打开但 token 未变时应在 1.5s 宽限后退出，不应空跑满 30s")
+        self.assertLessEqual(self.calls.count("sleep"), 6, "不应轮询满 60 次")
+
+    def test_token_refresh_wins_over_opened_grace(self):
+        self._fake(window_at=1, token_at=2)
+        opened, refreshed = wc.wait_open_or_token("朴朴超市", "pp_pupu_token", ("old", 0), timeout=30.0, grace=5.0, step=0.5)
+        self.assertEqual((opened, refreshed), (True, True))
+        self.assertEqual(self.calls.count("sleep"), 2, "token 改变应在宽限期内优先判定并立即返回")
+
+    def test_never_opened_times_out(self):
+        self._fake(window_at=None, token_at=None)
+        opened, refreshed = wc.wait_open_or_token("朴朴超市", "pp_pupu_token", ("old", 0), timeout=2.0, grace=1.5, step=0.5)
+        self.assertEqual((opened, refreshed), (False, False))
+        self.assertEqual(self.now - 1000.0, 2.0)
+
+    def test_zero_grace_breaks_immediately_when_opened(self):
+        self._fake(window_at=1, token_at=None, name="星妈会")
+        opened, refreshed = wc.wait_open_or_token("星妈会", "xmh_token", ("old", 0), timeout=10.0, grace=0.0, step=0.5)
+        self.assertEqual((opened, refreshed), (True, False))
+        self.assertEqual(self.calls.count("sleep"), 1)
+
+
+class AcquireLockTest(unittest.TestCase):
+    def test_exclusive_lock_and_release(self):
+        with tempfile.TemporaryDirectory() as d:
+            fd1 = wc.acquire_lock("ui", lock_dir=d)
+            self.assertIsNotNone(fd1)
+            self.assertIsNone(wc.acquire_lock("ui", lock_dir=d), "第二实例拿不到同一把锁")
+            self.assertIsNotNone(wc.acquire_lock("other", lock_dir=d), "不同锁名互不影响")
+            wc.release_lock(fd1)
+            fd2 = wc.acquire_lock("ui", lock_dir=d)
+            self.assertIsNotNone(fd2, "释放后应可重新获取")
+            wc.release_lock(fd2)
+
+    def test_lock_dir_env_override(self):
+        old = os.environ.get("CHECKIN_LOCK_DIR")
+        with tempfile.TemporaryDirectory() as d:
+            os.environ["CHECKIN_LOCK_DIR"] = d
+            try:
+                fd = wc.acquire_lock("ui")
+                self.assertIsNotNone(fd)
+                self.assertTrue(os.path.exists(os.path.join(d, "ui.lock")))
+                self.assertIsNone(wc.acquire_lock("ui"))
+                wc.release_lock(fd)
+            finally:
+                if old is None:
+                    os.environ.pop("CHECKIN_LOCK_DIR", None)
+                else:
+                    os.environ["CHECKIN_LOCK_DIR"] = old
+
+
 class XmhRefreshTest(unittest.TestCase):
     def test_missing_token_needs_refresh(self):
         with tempfile.TemporaryDirectory() as d:

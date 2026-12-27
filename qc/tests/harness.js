@@ -54,6 +54,7 @@ function makeEnv(opts) {
   const store = Object.assign({}, opts.store || {});
   const notifications = [];
   const requests = [];
+  const writes = [];
   const baseHandler = opts.server || server(opts);
   const handler = function (method, url) {
     if (method === 'POST' && /\/push$/.test(url)) return { body: JSON.stringify({ code: 200, message: 'success' }) };
@@ -64,7 +65,7 @@ function makeEnv(opts) {
     console, setTimeout: (fn) => fn(), Date, JSON, Object, String, Number, Promise,
     $persistentStore: {
       read: (k) => (k in store ? store[k] : null),
-      write: (v, k) => { store[k] = v; },
+      write: (v, k) => { store[k] = v; writes.push({ k, v }); },
     },
     $notification: { post: (t, s, b) => notifications.push({ t, s, b }) },
     $httpClient: {
@@ -80,7 +81,7 @@ function makeEnv(opts) {
   if (opts.responseHeaders) ctx.$response = { headers: opts.responseHeaders };
   if (opts.argument) ctx.$argument = opts.argument;
 
-  return { ctx, store, notifications, requests, server: baseHandler };
+  return { ctx, store, notifications, requests, writes, server: baseHandler };
 }
 
 const results = [];
@@ -118,6 +119,30 @@ function run(env) { return new vm.Script(SRC).runInNewContext(env.ctx); }
   });
   run(e1c);
   check('逗号拼接：取出 PHPSESSID', e1c.store.qc_ck === 'PHPSESSID=comma456', e1c.store.qc_ck);
+
+  // 1d 重复捕获相同的会话/目标：写前比较，值未变化不写持久化存储
+  console.log('\n[1d] 重复捕获相同会话与目标：值未变不写存储');
+  const captured = { qc_ck: 'PHPSESSID=abc123', qc_app: '58|8' };
+  const e1d = makeEnv({
+    url: 'https://api.qingcigame.com/game/sign/list?game_id=58&role_id=x&app_id=58&page_id=8',
+    headers: { Cookie: 'PHPSESSID=abc123; other=1' },
+    store: Object.assign({}, captured),
+  });
+  run(e1d);
+  check('请求捕获值未变：0 次写入', e1d.writes.length === 0, e1d.writes);
+  const e1e = makeEnv({
+    responseHeaders: { 'Set-Cookie': 'PHPSESSID=abc123; path=/' },
+    store: Object.assign({}, captured),
+  });
+  run(e1e);
+  check('响应捕获值未变：0 次写入', e1e.writes.length === 0, e1e.writes);
+  const e1f = makeEnv({
+    url: 'https://api.qingcigame.com/game/my?app_id=74&page_id=8',
+    headers: { Cookie: 'PHPSESSID=abc123' },
+    store: Object.assign({}, captured),
+  });
+  run(e1f);
+  check('会话相同但目标变化：只写 1 次 qc_app', e1f.writes.length === 1 && e1f.writes[0].k === 'qc_app' && e1f.writes[0].v === '74|8', e1f.writes);
 
   // 2 正常签到
   console.log('\n[2] 维持模式：签到成功 + 会话续期 + 通知一次');

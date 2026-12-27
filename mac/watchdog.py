@@ -5,7 +5,7 @@
 用法：
   watchdog.py            正常巡检（LaunchAgent 每天 23:00 调用；有缺失才推送 Bark）
   watchdog.py --dry-run  只检查并打印结果，不写日志/不推 Bark
-  watchdog.py --json     输出 JSON 报告（配合 --dry-run）
+  watchdog.py --json     只输出纯 JSON 报告（不推 Bark，日志走 stderr）
 """
 import datetime
 import json
@@ -34,6 +34,7 @@ LOG_FILE = os.environ.get("CHECKIN_WATCHDOG_LOG", os.path.join(HOME, "Library/Lo
 BARK_DEFAULT_SERVER = "https://api.day.app"
 BARK_GROUP = "签到巡检"
 DRY_RUN_MODE = False
+JSON_MODE = False
 
 TASKS = [
     ("pupu", "朴朴"),
@@ -52,7 +53,7 @@ def log(msg):
                 f.write(line + "\n")
         except Exception:
             pass
-    print(line, flush=True)
+    print(line, file=sys.stderr if JSON_MODE else sys.stdout, flush=True)
 
 
 def read_text(path):
@@ -234,11 +235,12 @@ def bark_push(title, body, store_dir=None):
 
 
 def main(argv=None):
-    global DRY_RUN_MODE
+    global DRY_RUN_MODE, JSON_MODE
     args = list(sys.argv[1:] if argv is None else argv)
     dry_run = "--dry-run" in args
     DRY_RUN_MODE = dry_run
     as_json = "--json" in args
+    JSON_MODE = as_json
     if "-h" in args or "--help" in args:
         print(__doc__.strip())
         return 0
@@ -256,7 +258,8 @@ def main(argv=None):
             log("ALERT 未完成: " + ("、".join(report["missing"]) if report["missing"] else "授权/巡检异常"))
         else:
             log("all done today")
-    if report["alert"] and not dry_run:
+    # --json 是机器可读输出：不推 Bark（避免调用方解析 JSON 时意外触发推送）
+    if report["alert"] and not dry_run and not as_json:
         title, body = build_message(report)
         ok = bark_push(title, body)
         log("bark: %s" % ("pushed" if ok else "not configured or failed"))
