@@ -60,23 +60,27 @@ class ShotPathTest(unittest.TestCase):
 
 @unittest.skipUnless(PIL_OK, "Pillow not installed")
 class MiniRowStateTest(unittest.TestCase):
-    def _make(self, green_at):
+    def _make(self, green_at, block=True):
         from PIL import Image
         d = tempfile.mkdtemp()
         path = os.path.join(d, "shot.png")
         im = Image.new("RGB", (wc.WX_W, wc.WX_H), (0, 0, 0))
-        im.putpixel(green_at, (0, 200, 0))
+        if block:
+            for dy in (-1, 0, 1):
+                for dx in (-1, 0, 1):
+                    im.putpixel((green_at[0] + dx, green_at[1] + dy), (0, 200, 0))
+        else:
+            im.putpixel(green_at, (0, 200, 0))
         im.save(path)
         return path
 
-    def test_uses_window_local_coords(self):
-        path = self._make(wc.MINI_ROW_LOCAL)
+    def _state(self, path):
         old_env = os.environ.get("WECHAT_AUTO_SHOT")
         old_helper = wc.helper
         os.environ["WECHAT_AUTO_SHOT"] = path
         wc.helper = lambda *a, **k: (0, "", "")
         try:
-            self.assertTrue(wc.mini_row_state())
+            return wc.mini_row_state()
         finally:
             wc.helper = old_helper
             if old_env is None:
@@ -84,20 +88,60 @@ class MiniRowStateTest(unittest.TestCase):
             else:
                 os.environ["WECHAT_AUTO_SHOT"] = old_env
 
+    def test_uses_window_local_coords(self):
+        self.assertTrue(self._state(self._make(wc.MINI_ROW_LOCAL)))
+
+    def test_single_stray_pixel_does_not_count_as_highlighted(self):
+        self.assertFalse(self._state(self._make(wc.MINI_ROW_LOCAL, block=False)),
+                         "MC-9：单像素绿色不再判为已选中")
+
     def test_old_screen_absolute_coord_does_not_match(self):
-        path = self._make((wc.WX_X + 100, wc.WX_Y + 266))
-        old_env = os.environ.get("WECHAT_AUTO_SHOT")
-        old_helper = wc.helper
-        os.environ["WECHAT_AUTO_SHOT"] = path
-        wc.helper = lambda *a, **k: (0, "", "")
-        try:
-            self.assertFalse(wc.mini_row_state())
-        finally:
-            wc.helper = old_helper
-            if old_env is None:
-                os.environ.pop("WECHAT_AUTO_SHOT", None)
-            else:
-                os.environ["WECHAT_AUTO_SHOT"] = old_env
+        self.assertFalse(self._state(self._make((wc.WX_X + 100, wc.WX_Y + 266))))
+
+
+class NavigateToMiniPanelTest(unittest.TestCase):
+    """MC-9：高亮判定持续 False 时最多点 2 次，未确认时记日志。"""
+
+    def setUp(self):
+        self.saved = (wc.activate_wechat, wc.helper, wc.time.sleep)
+        self.clicks = []
+        self.logs = []
+        wc.activate_wechat = lambda pid=None: None
+        wc.time.sleep = lambda s: None
+
+        def fake_helper(*args):
+            if args and args[0] == "click":
+                self.clicks.append(args[1:])
+            return 0, "", ""
+
+        wc.helper = fake_helper
+
+    def tearDown(self):
+        wc.activate_wechat, wc.helper, wc.time.sleep = self.saved
+
+    def _mini_clicks(self):
+        return [c for c in self.clicks if c == wc.CLICK_MINI_ROW]
+
+    def test_not_selected_clicks_at_most_twice_and_logs(self):
+        wc.navigate_to_mini_panel(self.logs.append, 4242, lambda: False)
+        self.assertEqual(len(self._mini_clicks()), 2, "持续 False 最多点 2 次，不再翻转成未选中")
+        self.assertIn("mini row not confirmed selected", "\n".join(self.logs))
+
+    def test_already_selected_clicks_zero_times(self):
+        wc.navigate_to_mini_panel(self.logs.append, 4242, lambda: True)
+        self.assertEqual(len(self._mini_clicks()), 0)
+        self.assertNotIn("mini row not confirmed selected", "\n".join(self.logs))
+
+    def test_confirmed_on_second_check_clicks_once(self):
+        states = [False, True]
+        wc.navigate_to_mini_panel(self.logs.append, 4242, lambda: states.pop(0))
+        self.assertEqual(len(self._mini_clicks()), 1)
+        self.assertNotIn("mini row not confirmed selected", "\n".join(self.logs))
+
+    def test_screenshot_unavailable_blind_clicks_once(self):
+        wc.navigate_to_mini_panel(self.logs.append, 4242, lambda: None)
+        self.assertEqual(len(self._mini_clicks()), 1, "截图不可用时只盲点一次")
+        self.assertNotIn("mini row not confirmed selected", "\n".join(self.logs))
 
 
 class WaitOpenOrTokenTest(unittest.TestCase):

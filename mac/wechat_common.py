@@ -241,8 +241,26 @@ def mini_row_state(log=None, prefix="wechat-auto-"):
         x, y = MINI_ROW_LOCAL
         if x >= w or y >= h:
             return None
-        r, g, b = im.getpixel((x, y))
-        return g > 110 and (g - r) > 50 and (g - b) > 20
+        # 多像素投票：取 MINI_ROW_LOCAL 的 3×3 邻域（MC-9），避免单像素因微信主题/
+        # 高亮色微调持续误判；至少 1/3 像素为高亮绿色才算选中。未命中时记录中心 RGB 便于排障。
+        greens = 0
+        total = 0
+        center = None
+        for dy in (-1, 0, 1):
+            for dx in (-1, 0, 1):
+                xx, yy = x + dx, y + dy
+                if not (0 <= xx < w and 0 <= yy < h):
+                    continue
+                r, g, b = im.getpixel((xx, yy))
+                total += 1
+                if dx == 0 and dy == 0:
+                    center = (r, g, b)
+                if g > 110 and (g - r) > 50 and (g - b) > 20:
+                    greens += 1
+        ok = total > 0 and greens * 3 >= total
+        if not ok:
+            log("mini_row_state: not highlighted (green=%d/%d center=%s)" % (greens, total, center))
+        return ok
     except Exception as e:
         log("mini_row_state error: %s" % e)
         return None
@@ -301,16 +319,20 @@ def navigate_to_mini_panel(log, pid, mini_row_state_fn):
     time.sleep(0.9)
     helper("click", *CLICK_COMPASS)
     time.sleep(1.0)
-    # 已选中后绝不再点（再点会取消选中）。
+    # 已选中后绝不再点（再点会取消选中）。颜色判定持续 False 时最多点 2 次：
+    # 奇数上限保证最终处于选中态而不是偶数次翻转回未选中；仍未确认则记日志。
     # 截图不可用（无屏幕录制权限）时只盲点一次，之后走 slot 0 兜底。
-    for _ in range(6):
-        state = mini_row_state_fn()
-        if state is True:
-            break
+    state = mini_row_state_fn()
+    clicks = 0
+    while state is not True and clicks < 2:
         helper("click", *CLICK_MINI_ROW)
+        clicks += 1
         time.sleep(1.1)
         if state is None:
             break
+        state = mini_row_state_fn()
+    if state is not True and state is not None:
+        log("mini row not confirmed selected")
     time.sleep(0.8)
 
 
