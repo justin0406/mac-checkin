@@ -55,6 +55,8 @@ echo "==> 安装自动签到脚本到 $INSTALL_DIR"
 mkdir -p "$INSTALL_DIR" "$LA_DIR" "$HOME/Library/Logs"
 cp "$MAC_DIR/sb_auto.py" "$INSTALL_DIR/sb_auto.py"
 chmod +x "$INSTALL_DIR/sb_auto.py"
+# 共享日志截断入口（sb_auto.log 单文件上限 1MB，可用 CHECKIN_LOG_MAX_BYTES 覆盖）
+cp "$REPO_DIR/mac/wechat_common.py" "$INSTALL_DIR/wechat_common.py"
 
 # 可选：本机 Surge 共享配置里已有 bark_url（朴朴/青瓷在用的那个）时，自动复制一份给本脚本
 SURGE_BARK="$HOME/Library/Application Support/com.nssurge.surge-mac/SGJSVMPersistentStore/bark_url"
