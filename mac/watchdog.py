@@ -17,6 +17,8 @@ import time
 import urllib.parse
 import urllib.request
 
+import wechat_common as wc
+
 HOME = os.path.expanduser("~")
 STORE = os.environ.get(
     "CHECKIN_STORE",
@@ -47,12 +49,7 @@ TASKS = [
 def log(msg):
     line = time.strftime("%Y-%m-%d %H:%M:%S ") + msg
     if not DRY_RUN_MODE:
-        try:
-            os.makedirs(os.path.dirname(LOG_FILE), exist_ok=True)
-            with open(LOG_FILE, "a", encoding="utf-8") as f:
-                f.write(line + "\n")
-        except Exception:
-            pass
+        wc.append_log(LOG_FILE, line)
     print(line, file=sys.stderr if JSON_MODE else sys.stdout, flush=True)
 
 

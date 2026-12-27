@@ -46,6 +46,10 @@ COMMON_FIRST_INDEX = 4
 # 下面是 PIL 截图判断用的窗口本地坐标，不能再用屏幕绝对坐标。
 MINI_ROW_LOCAL = (100, 266)
 
+# 日志截断（MC-11）：单个日志文件上限 1 MB，超过后保留最近 500 行；CHECKIN_LOG_MAX_BYTES 可覆盖（<=0 关闭）。
+LOG_MAX_BYTES = 1024 * 1024
+LOG_KEEP_LINES = 500
+
 
 def run(args, timeout=15):
     try:
@@ -59,14 +63,32 @@ def helper(*args, timeout=15):
     return run([BIN] + [str(a) for a in args], timeout=timeout)
 
 
-def windows():
-    rc, out, _ = helper("windows")
+def windows(brief=False):
+    """返回微信窗口列表。brief=True 时走 `windows --brief`（仅 owner/name/pid，MC-13）；
+    旧版助手不认识 --brief（非 0 退出）时回退到完整 windows。"""
+    rc, out, _ = helper("windows", "--brief") if brief else helper("windows")
+    if brief and rc != 0:
+        return windows(brief=False)
     if rc != 0 or not out:
         return []
     try:
-        return json.loads(out)
+        data = json.loads(out)
     except Exception:
         return []
+    return data if isinstance(data, list) else []
+
+
+def _parse_wait_result(rc, out):
+    """解析 WeChatAuto wait-window 的一行 JSON；旧版助手（rc!=0/用法文本）或坏 JSON 返回 None。"""
+    if rc != 0 or not out:
+        return None
+    try:
+        data = json.loads(out)
+    except Exception:
+        return None
+    if not isinstance(data, dict) or "opened" not in data or "refreshed" not in data:
+        return None
+    return data
 
 
 def wx_pid():
@@ -188,10 +210,101 @@ def release_lock(fd):
         pass
 
 
+def _log_max_bytes():
+    raw = os.environ.get("CHECKIN_LOG_MAX_BYTES")
+    if not raw:
+        return LOG_MAX_BYTES
+    try:
+        return int(raw)
+    except ValueError:
+        return LOG_MAX_BYTES
+
+
+def _truncate_log(path, keep_lines, budget):
+    """把日志重写为最近 keep_lines 行，且字节数不超过 budget（至少保留 1 行）。"""
+    with open(path, encoding="utf-8", errors="replace") as f:
+        lines = f.readlines()
+    kept = lines[-keep_lines:] if keep_lines > 0 else lines
+    total = sum(len(x.encode("utf-8")) for x in kept)
+    while len(kept) > 1 and total > budget:
+        total -= len(kept.pop(0).encode("utf-8"))
+    tmp = "%s.tmp.%d" % (path, os.getpid())
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.writelines(kept)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+
+
+def append_log(path, line, max_bytes=None, keep_lines=None):
+    """统一日志入口（MC-11）：追加一行；文件超过上限时先截断为最近 keep_lines 行再写入。
+    仅用标准库、不引入 logging 框架；目录不存在时自动创建；任何异常静默返回 False
+    （日志失败不能拖垮签到任务）。max_bytes=None 取 CHECKIN_LOG_MAX_BYTES（默认 1 MB，
+    <=0 关闭截断）；keep_lines 默认 500。返回是否写入成功。"""
+    limit = _log_max_bytes() if max_bytes is None else max_bytes
+    keep = LOG_KEEP_LINES if keep_lines is None else keep_lines
+    try:
+        directory = os.path.dirname(path)
+        if directory:
+            os.makedirs(directory, exist_ok=True)
+        text = line + "\n"
+        if limit > 0:
+            try:
+                size = os.path.getsize(path)
+            except OSError:
+                size = 0
+            new_len = len(text.encode("utf-8"))
+            if size + new_len > limit:
+                _truncate_log(path, keep, limit - new_len)
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(text)
+        return True
+    except Exception:
+        return False
+
+
+def wait_for_window(window_name, timeout=12.0, min_width=0, step=0.25):
+    """等待指定标题的微信窗口出现（MC-13）：走 WeChatAuto wait-window 单进程轮询。
+    返回 True=已出现，False=超时未出现，None=助手不支持/失败（调用方回退 Python 轮询）。"""
+    args = [
+        "wait-window", window_name, str(int(timeout * 1000)),
+        "--grace", "0", "--step", str(int(step * 1000)),
+    ]
+    if min_width:
+        args += ["--min-width", str(int(min_width))]
+    rc, out, _ = helper(*args, timeout=int(timeout + 10))
+    result = _parse_wait_result(rc, out)
+    if result is None:
+        return None
+    return bool(result.get("opened"))
+
+
 def wait_open_or_token(window_name, token_key, before, timeout=30.0, grace=1.5, step=0.5):
     """点击小程序图标后等待窗口出现或 token 刷新（最多 timeout 秒）。
+    优先走 WeChatAuto wait-window（MC-13）：窗口轮询、token 文件变化与打开后宽限都在
+    单个 Swift 进程内完成，不再每 0.5s spawn 一次助手；旧版助手不支持该子命令时回退到
+    下面的 Python 轮询（语义相同）。
     已打开但 token 未变化（同一天内重复打开时缓存登录态）时，再等 grace 秒即返回，
     不再空跑满 timeout；token 刷新判定优先于已打开宽限。返回 (opened, refreshed)。"""
+    token_file = os.path.join(STORE, token_key)
+    rc, out, _ = helper(
+        "wait-window", window_name, str(int(timeout * 1000)),
+        "--grace", str(int(grace * 1000)), "--step", str(int(step * 1000)),
+        "--token-file", token_file,
+        timeout=int(timeout + grace + 15),
+    )
+    result = _parse_wait_result(rc, out)
+    if result is not None:
+        opened = bool(result.get("opened"))
+        # 双保险：Swift 只看文件签名，最终仍以 Python token_sig 与 before 比较为准
+        refreshed = bool(result.get("refreshed")) or token_sig(token_key) != before
+        return opened, refreshed
+    # ---- 回退路径：旧版 WeChatAuto 不支持 wait-window 时沿用 Python 0.5s 轮询 ----
     opened = False
     opened_at = None
     deadline = time.time() + timeout
@@ -284,11 +397,16 @@ def ensure_wechat(log):
     if not wins:
         log("WeChat window not visible, reopening via open -a")
         run(["/usr/bin/open", "-a", "/Applications/WeChat.app"])
-        for _ in range(24):
-            time.sleep(0.5)
+        waited = wait_for_window("微信", timeout=12.0)
+        if waited is None:
+            # 旧版助手不支持 wait-window：回退 Python 轮询
+            for _ in range(24):
+                time.sleep(0.5)
+                wins = [w for w in windows() if w.get("name") == "微信"]
+                if wins:
+                    break
+        elif waited:
             wins = [w for w in windows() if w.get("name") == "微信"]
-            if wins:
-                break
     if not wins:
         log("FAIL: no WeChat window after wait")
         return None
@@ -300,12 +418,18 @@ def ensure_wechat(log):
         time.sleep(0.4)
         activate_wechat(pid)
         helper("click", *CLICK_LOGIN)
-        for _ in range(30):
-            time.sleep(0.5)
+        waited = wait_for_window("微信", timeout=15.0, min_width=400)
+        if waited is None:
+            for _ in range(30):
+                time.sleep(0.5)
+                wins = [w for w in windows() if w.get("name") == "微信"]
+                if any(w.get("w", 0) >= 400 for w in wins):
+                    break
+        elif waited:
             wins = [w for w in windows() if w.get("name") == "微信"]
-            if any(w.get("w", 0) >= 400 for w in wins):
-                break
-        mainw = [w for w in windows() if w.get("name") == "微信" and w.get("w", 0) >= 400]
+        else:
+            wins = []
+        mainw = [w for w in wins if w.get("name") == "微信" and w.get("w", 0) >= 400]
         if not mainw:
             log("FAIL: WeChat still at login window (phone confirmation required?)")
             return None
@@ -394,7 +518,7 @@ def run_miniapp_task(spec):
         return 2
 
     # 关闭旧的小程序窗口，固定微信主窗口位置与大小
-    for w in windows():
+    for w in windows(brief=True):
         if w.get("name") == title:
             helper("close", pid, title)
             time.sleep(0.8)

@@ -37,12 +37,7 @@ SURGE_CRON_NAME = "星妈会维持"
 
 def log(msg):
     line = time.strftime("%Y-%m-%d %H:%M:%S ") + msg
-    try:
-        os.makedirs(os.path.dirname(LOG), exist_ok=True)
-        with open(LOG, "a", encoding="utf-8") as f:
-            f.write(line + "\n")
-    except Exception:
-        pass
+    wc.append_log(LOG, line)
 
 
 def day_str(t):
