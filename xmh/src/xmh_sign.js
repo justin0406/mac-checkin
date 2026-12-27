@@ -47,6 +47,8 @@ const KEY_WARN   = 'xmh_warn';     // 最近一次登录态提醒的日期（每
 const KEY_FAIL   = 'xmh_fail';     // 最近一次失败通知的日期（每天一条）
 const KEY_ALREADY= 'xmh_already';  // 最近一次「今日已签到」通知日期（每天一条）
 const KEY_ERR    = 'xmh_err';      // 最近一次「脚本异常」通知日期（每天一条）
+const KEY_SRC    = 'xmh_tok_src';  // 最近一次写入 xmh_token 的来源：'req:<unix秒>' / 'resp:<unix秒>'（MC-8 观测）
+const KEY_DIFF   = 'xmh_tok_diff'; // 最近一次告警「请求头 token 与存档不同」的不可逆标签（同值不重复刷日志）
 const KEY_BARK   = 'bark_url';     // Bark 推送地址（共享配置键）
 
 const ARG = (typeof $argument !== 'undefined' && $argument) ? String($argument) : '';
@@ -65,6 +67,17 @@ const NOTIFY_SUBTITLE_DEFAULT = '';
 // 星妈会日期口径：YYYY-MM-DD（月/日补零），与 dayStr 契约一致（test_contracts.py 锁定）。
 function today() { return dayStr(new Date()); }
 
+// ---------------- token 续期来源标记（MC-8，先观察不改覆盖策略） ----------------
+function markTokenSrc(src) {
+  write(KEY_SRC, src + ':' + Math.floor(Date.now() / 1000));
+}
+// 不可逆短标签（长度 + FNV-1a 32 位）：仅用于告警去重，不把 token 自身写进日志/存储。
+function tokenTag(t) {
+  let h = 2166136261;
+  for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = (h * 16777619) >>> 0; }
+  return t.length + '-' + h.toString(16);
+}
+
 // ---------------- 捕获模式（零阻塞，只存不发） ----------------
 function captureRequest() {
   const h = ($request && $request.headers) || {};
@@ -79,9 +92,23 @@ function captureRequest() {
   // accessToken 是 UUID；过滤掉空值/异常占位串。
   // 只在尚无存档时由请求头播种：打开小程序时 social/ma 响应会换新 token，
   // 若允许请求头覆盖，晚到的旧 token 请求可能把新 token 覆盖回旧值。
-  if (token && /^[A-Za-z0-9-]{8,64}$/.test(token) && !read(KEY_TOKEN)) {
-    write(KEY_TOKEN, token);
-    log('capture: token saved (len=' + token.length + ')');
+  if (token && /^[A-Za-z0-9-]{8,64}$/.test(token)) {
+    const stored = read(KEY_TOKEN);
+    if (!stored) {
+      write(KEY_TOKEN, token);
+      markTokenSrc('req');
+      log('capture: token saved (len=' + token.length + ') src=req');
+    } else if (token !== stored) {
+      // MC-8（先观察，不改覆盖策略）：请求头已是另一个 token，说明 /capis/social/ma 的
+      // http-response 捕获可能失效（存档过期后不会自愈）。只记告警日志，仍不覆盖存档；
+      // 相同标签只告警一次，避免每个 momclub 请求刷屏。
+      const tag = tokenTag(token);
+      if (read(KEY_DIFF) !== tag) {
+        write(KEY_DIFF, tag);
+        log('capture: ALERT request header token differs from stored (header=' + tag +
+          ', stored_src=' + (read(KEY_SRC) || 'unknown') + ', stored_len=' + stored.length + '); kept stored token');
+      }
+    }
   }
   if (ua || appver || referer) {
     const old = jparse(read(KEY_CTX)) || {};
@@ -103,7 +130,9 @@ function captureResponse() {
     const tok = String(ti.accessToken).trim();
     if (tok && read(KEY_TOKEN) !== tok) {
       write(KEY_TOKEN, tok);
-      log('capture: login token refreshed, expiresIn=' + (ti.expiresIn || '?'));
+      markTokenSrc('resp');
+      write(KEY_DIFF, '');
+      log('capture: login token refreshed, src=resp, expiresIn=' + (ti.expiresIn || '?'));
     }
   }
 }

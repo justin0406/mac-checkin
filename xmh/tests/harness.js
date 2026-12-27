@@ -87,10 +87,11 @@ function makeEnv(opts) {
   const store = Object.assign({}, opts.store || {});
   const notifications = [];
   const requests = [];
+  const logs = [];
   const handler = opts.server || makeServer(opts);
 
   const ctx = {
-    console: { log: () => {} },
+    console: { log: (...args) => logs.push(args.join(' ')) },
     Date: opts.Date || Date, JSON, Math, Object, String, Number, Array, Promise,
     setTimeout: (fn) => fn(),
     $persistentStore: {
@@ -116,7 +117,7 @@ function makeEnv(opts) {
   if (opts.responseBody !== undefined) ctx.$response = { status: 200, headers: {}, body: opts.responseBody };
   if (opts.argument) ctx.$argument = opts.argument;
 
-  return { ctx, store, notifications, requests, server: handler };
+  return { ctx, store, notifications, requests, logs, server: handler };
 }
 
 const results = [];
@@ -296,6 +297,50 @@ const day = today();
   const e11c = makeEnv({ store: { xmh_token: TOKEN, bark_url: 'https://api.day.app/KeyXmh123' }, server: s11c, barkErr: 'timeout' });
   await run(e11c);
   check('Bark 失败仍写 done 且本地通知正常', e11c.store.xmh_done === day && e11c.notifications.length === 1, { store: e11c.store, n: e11c.notifications });
+
+  console.log('\n[12] token 续期来源标记与告警日志（MC-8，不改覆盖策略）');
+  // 12a 请求头首次播种：来源标记 req
+  const e12a = makeEnv({
+    request: { method: 'GET', url: 'https://momclub.feihe.com/capis/p/user/userInfo', headers: { authorization: TOKEN } },
+  });
+  await run(e12a);
+  check('首播 token 写入', e12a.store.xmh_token === TOKEN, e12a.store.xmh_token);
+  check('首播来源标记 req:<秒>', /^req:\d+$/.test(e12a.store.xmh_tok_src || ''), e12a.store.xmh_tok_src);
+  check('首播日志含 src=req', e12a.logs.some((l) => l.indexOf('src=req') >= 0), e12a.logs);
+
+  // 12b 响应捕获新 token：来源标记 resp，清掉旧告警标签
+  const e12b = makeEnv({
+    store: { xmh_token: TOKEN, xmh_tok_src: 'req:1700000000', xmh_tok_diff: '36-deadbeef' },
+    responseBody: JSON.stringify({ code: '00000', success: true, data: { tokenInfo: { accessToken: NEW_TOKEN, expiresIn: 604800 } } }),
+  });
+  await run(e12b);
+  check('响应续期 token 更新', e12b.store.xmh_token === NEW_TOKEN, e12b.store.xmh_token);
+  check('响应续期来源标记 resp:<秒>', /^resp:\d+$/.test(e12b.store.xmh_tok_src || ''), e12b.store.xmh_tok_src);
+  check('响应续期日志含 src=resp', e12b.logs.some((l) => l.indexOf('src=resp') >= 0), e12b.logs);
+  check('响应续期清空告警去重标签', !e12b.store.xmh_tok_diff, e12b.store.xmh_tok_diff);
+
+  // 12c 请求头 token 与存档不同：不覆盖存档，只记一条告警日志（不泄露 token）
+  const reqWithNew = {
+    request: { method: 'GET', url: 'https://momclub.feihe.com/capis/p/user/userInfo', headers: { authorization: NEW_TOKEN } },
+  };
+  const e12c = makeEnv({ store: { xmh_token: TOKEN, xmh_tok_src: 'resp:1700000000' }, request: reqWithNew.request });
+  await run(e12c);
+  check('请求头不同不覆盖存档 token', e12c.store.xmh_token === TOKEN, e12c.store.xmh_token);
+  check('来源标记保持 resp', e12c.store.xmh_tok_src === 'resp:1700000000', e12c.store.xmh_tok_src);
+  const alerts12c = e12c.logs.filter((l) => l.indexOf('ALERT request header token differs from stored') >= 0);
+  check('记录告警日志并带 stored_src', alerts12c.length === 1 && alerts12c[0].indexOf('stored_src=resp:1700000000') >= 0, e12c.logs);
+  check('告警日志不外泄 token', alerts12c.length === 1 && alerts12c[0].indexOf(TOKEN) < 0 && alerts12c[0].indexOf(NEW_TOKEN) < 0, alerts12c[0]);
+  const e12c2 = makeEnv({ store: Object.assign({}, e12c.store), request: reqWithNew.request });
+  await run(e12c2);
+  check('相同请求头 token 不重复告警', e12c2.logs.filter((l) => l.indexOf('ALERT request header') >= 0).length === 0, e12c2.logs);
+
+  // 12d 请求头与存档一致：无告警
+  const e12d = makeEnv({
+    store: { xmh_token: TOKEN, xmh_tok_src: 'resp:1700000000' },
+    request: { method: 'GET', url: 'https://momclub.feihe.com/capis/p/user/userInfo', headers: { authorization: TOKEN } },
+  });
+  await run(e12d);
+  check('相同 token 无告警', e12d.logs.every((l) => l.indexOf('ALERT') < 0), e12d.logs);
 
   const failed = results.filter((r) => !r.ok);
   console.log('\n' + (failed.length ? '❌ ' + failed.length + '/' + results.length + ' FAILED' : '✅ ' + results.length + '/' + results.length + ' passed'));
