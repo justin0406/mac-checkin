@@ -64,20 +64,7 @@ def token_needs_refresh(now=None, store_dir=None, max_age_days=None):
 
 
 def trigger_xmh_cron(day, tries=3):
-    ok = False
-    for i in range(tries):
-        rc, out = wc.surge_cron(SURGE_CRON_NAME)
-        if rc != 0:
-            log("cron%d error: %s" % (i + 1, out[:160]))
-            break
-        for line in out.splitlines():
-            if "[xmh_sign]" in line:
-                log("cron%d: %s" % (i + 1, line.strip()))
-        ok = wc.store_read("xmh_done") == day
-        if ok:
-            break
-        time.sleep(2.0)
-    return ok
+    return wc.trigger_cron(day, SURGE_CRON_NAME, "xmh_done", "[xmh_sign]", log, tries=tries, retry_sleep=2.0)
 
 
 def find_xmh_slot():
@@ -140,80 +127,23 @@ def main():
         log("another UI run is active, skip")
         return 0
 
-    pid = wc.ensure_wechat(log)
-    if not pid:
-        return 2
-
-    # 关闭旧的星妈会窗口，固定主窗口
-    for w in wc.windows():
-        if w.get("name") == "星妈会":
-            wc.helper("close", pid, "星妈会")
-            time.sleep(0.8)
-            break
-    rc, out, err = wc.helper("place", pid, "微信", wc.WX_X, wc.WX_Y, wc.WX_W, wc.WX_H)
-    log("place main window: %s %s" % (out, err))
-    time.sleep(0.5)
-    wc.activate_wechat(pid)
-
-    def navigate_to_mini_panel():
-        wc.navigate_to_mini_panel(log, pid, lambda: wc.mini_row_state(log, "wechat-xmh-"))
-
-    def wait_xmh_slot(timeout=9.0):
-        deadline = time.time() + timeout
-        while time.time() < deadline:
-            idx = find_xmh_slot()
-            if idx is not None:
-                return idx
-            time.sleep(0.8)
-        return None
-
-    navigate_to_mini_panel()
-    opened = False
-    refreshed = False
-    matched_any = False
-    before = wc.token_sig("xmh_token")
-    for attempt in range(3):
-        idx = wait_xmh_slot(9.0)
-        if idx is None:
-            log("attempt %d: no xmh icon matched in 9s" % (attempt + 1))
-            navigate_to_mini_panel()
-            continue
-        matched_any = True
-        cx, cy = wc.SLOT_CENTERS[idx]
-        log("click xmh slot %d at (%d,%d)" % (idx, cx, cy))
-        before = wc.token_sig("xmh_token")
-        wc.helper("click", cx, cy)
-        # 重启后首次冷启动小程序较慢：最多等 30s 让 token 刷新；
-        # 已打开但 token 未变化（缓存登录态）时再等 1.5s 即可（token 刷新优先判定）
-        opened, refreshed = wc.wait_open_or_token("星妈会", "xmh_token", before)
-        if refreshed:
-            log("token refreshed (md5/mtime changed)")
-        if opened or refreshed:
-            break
-        log("attempt %d did not open xmh mini program, retry navigating" % (attempt + 1))
-        navigate_to_mini_panel()
-
-    if not opened and not refreshed and not matched_any:
-        log("fallback: click slot 0 without template match")
-        before = wc.token_sig("xmh_token")
-        wc.helper("click", *wc.SLOT_CENTERS[0])
-        opened, refreshed = wc.wait_open_or_token(
-            "星妈会", "xmh_token", before, timeout=10.0, grace=0.0
-        )
-
-    if not opened and not refreshed:
-        log("FAIL: could not open 星妈会 mini program via UI")
-        return 3
-    log("xmh mini program opened=%s token_refreshed=%s" % (opened, refreshed))
-
-    time.sleep(2.0)
-    done = trigger_xmh_cron(day, tries=3)
-    log("xmh_done=%s done_today=%s" % (wc.store_read("xmh_done"), done))
-
-    time.sleep(0.8)
-    wc.helper("close", pid, "星妈会")
-    log("run end ok=%s" % done)
-    return 0 if done else 3
+    return wc.run_miniapp_task({
+        "window_title": "星妈会",
+        "label": "xmh mini program",
+        "day": day,
+        "token_key": "xmh_token",
+        "done_key": "xmh_done",
+        "cron_name": SURGE_CRON_NAME,
+        "cron_log_match": "[xmh_sign]",
+        "find_slot": find_xmh_slot,
+        "fallback_slot": 0,
+        "no_slot_msg": "no xmh icon matched in 9s",
+        "fallback_msg": "fallback: click slot 0 without template match",
+        "shot_prefix": "wechat-xmh-",
+        "cron_retry_sleep": 2.0,
+        "close_sleep": 0.8,
+        "log": log,
+    })
 
 
 if __name__ == "__main__":
