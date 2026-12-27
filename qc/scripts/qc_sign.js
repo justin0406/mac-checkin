@@ -228,7 +228,9 @@ function learnTarget(url) {
   if (!a && !p) return;
   if (a) APP_ID = a[1];
   if (p) PAGE_ID = p[1];
-  write(KEY_APP, APP_ID + '|' + PAGE_ID);
+  // 写前比较：值未变化不写持久化存储（每次匹配请求都写盘会刷日志/磨损存储）
+  const target = APP_ID + '|' + PAGE_ID;
+  if (read(KEY_APP) !== target) write(KEY_APP, target);
 }
 
 // ---------------- 会话捕获（只存不签） ----------------
@@ -236,7 +238,7 @@ function captureCookie() {
   if (IS_RESPONSE) {
     const pairs = setCookies(($response && $response.headers) || {});
     const ck = pickSession(pairs.join('; '));
-    if (ck) {
+    if (ck && read(KEY_CK) !== ck) {
       write(KEY_CK, ck);
       log('capture: Set-Cookie session saved (len=' + ck.length + ')');
     }
@@ -250,7 +252,7 @@ function captureCookie() {
     raw += '; ' + (Array.isArray(v) ? v.join('; ') : String(v));
   }
   const ck = pickSession(raw);
-  if (ck) {
+  if (ck && read(KEY_CK) !== ck) {
     write(KEY_CK, ck);
     log('capture: request session saved (len=' + ck.length + ')');
   }
@@ -350,7 +352,7 @@ async function maintain() {
 
   const freshCk = pickSession(setCookies(my.headers).join('; '));
   const cookie = freshCk || ck;
-  if (freshCk) write(KEY_CK, freshCk);
+  if (freshCk && read(KEY_CK) !== freshCk) write(KEY_CK, freshCk);
 
   // 2) 当日已签：只保活，不再请求签到接口
   if (read(KEY_DONE + day) === '1') return;

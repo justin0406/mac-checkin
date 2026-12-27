@@ -142,6 +142,9 @@ if [ "$want_pupu" = "1" ] || [ "$want_xmh" = "1" ]; then
   NEED_BUILD=0
   if [ ! -d "$APP" ] || [ "$REBUILD" = "1" ]; then
     NEED_BUILD=1
+  elif [ ! -x "$APP/Contents/MacOS/WeChatAuto" ]; then
+    NEED_BUILD=1
+    echo "==> ${APP} 缺少可执行文件，需要重新编译"
   elif [ ! -f "$STAMP_FILE" ] || [ "$(cat "$STAMP_FILE" 2>/dev/null || true)" != "$SRC_HASH" ]; then
     NEED_BUILD=1
     echo "==> WeChatAuto 源码已更新（或缺少源码指纹），需要重新编译"
@@ -151,9 +154,13 @@ if [ "$want_pupu" = "1" ] || [ "$want_xmh" = "1" ]; then
       echo "⚠️  重新编译/重签 ${APP} 会重置已授予的辅助功能/屏幕录制权限，安装后需重新添加授权"
     fi
     echo "==> 编译 WeChatAuto.app 到 ${APP}"
-    rm -rf "$APP"
-    mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-    cat > "$APP/Contents/Info.plist" <<'PLIST'
+    # 先构建到 .new，swiftc/codesign 全部成功后再替换；失败保留旧 App（不丢可运行副本），
+    # trap 清理 .new 半成品。
+    APP_NEW="${APP}.new"
+    trap 'rm -rf "$APP_NEW"' EXIT
+    rm -rf "$APP_NEW"
+    mkdir -p "$APP_NEW/Contents/MacOS" "$APP_NEW/Contents/Resources"
+    cat > "$APP_NEW/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -171,9 +178,11 @@ if [ "$want_pupu" = "1" ] || [ "$want_xmh" = "1" ]; then
 </dict>
 </plist>
 PLIST
-    swiftc -O -o "$APP/Contents/MacOS/WeChatAuto" "$MAC_DIR/src/WeChatAuto.swift"
-    codesign --force --deep --sign - "$APP"
-    printf '%s\n' "$SRC_HASH" > "$STAMP_FILE"
+    swiftc -O -o "$APP_NEW/Contents/MacOS/WeChatAuto" "$MAC_DIR/src/WeChatAuto.swift"
+    codesign --force --deep --sign - "$APP_NEW"
+    printf '%s\n' "$SRC_HASH" > "$APP_NEW/Contents/Resources/WeChatAuto.src.sha256"
+    rm -rf "$APP"
+    mv "$APP_NEW" "$APP"
     REBUILT=1
   else
     echo "==> ${APP} 源码指纹一致，跳过编译（保留已授予的辅助功能与屏幕录制权限）"
@@ -185,7 +194,8 @@ mkdir -p "$INSTALL_DIR" "$LA_DIR" "$HOME/Library/Logs"
 write_calendar_plist() {
   # $1=label $2=script $3=plist $4=outlog $5=errlog $6=hours_csv $7=minute
   local label="$1" script="$2" plist="$3" outlog="$4" errlog="$5" hours="$6" minute="$7"
-  local label_x script_x outlog_x errlog_x py_x entries="" h
+  local label_x script_x outlog_x errlog_x py_x entries="" h tmp
+  tmp="${plist}.new"
   label_x=$(xml_escape "$label")
   script_x=$(xml_escape "$script")
   outlog_x=$(xml_escape "$outlog")
@@ -196,7 +206,7 @@ write_calendar_plist() {
     entries="${entries}    <dict><key>Hour</key><integer>${h}</integer><key>Minute</key><integer>${minute}</integer></dict>
 "
   done
-  cat > "$plist" <<EOF
+  cat > "$tmp" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -218,9 +228,8 @@ ${entries}  </array>
 </dict>
 </plist>
 EOF
-  plutil -lint "$plist" >/dev/null
-  launchctl bootout "gui/$(id -u)/${label}" 2>/dev/null || true
-  launchctl bootstrap "gui/$(id -u)" "$plist"
+  plutil -lint "$tmp" >/dev/null
+  reload_launch_agent "$label" "$plist"
 }
 
 if [ "$want_pupu" = "1" ] || [ "$want_xmh" = "1" ]; then

@@ -30,6 +30,7 @@ Bark 推送（可选）：
   与失败时都会推送；可用 --set-bark 配置，也可用环境变量 BARK_URL 覆盖。
 """
 import datetime
+import fcntl
 import json
 import os
 import re
@@ -44,6 +45,7 @@ HOME = os.path.expanduser("~")
 APP_DIR = HOME + "/Library/Application Support/SBCheckin"
 STATE_FILE = APP_DIR + "/state.json"
 CONFIG_FILE = APP_DIR + "/config.json"
+LOCK_FILE = APP_DIR + "/sb.lock"
 LOG_FILE = HOME + "/Library/Logs/sb-auto.log"
 BASE_URL = "https://sb.sb"
 CHECKIN_URL = BASE_URL + "/checkin/"
@@ -422,6 +424,24 @@ def fail_and_notify(state, forum_day, msg):
     return 1
 
 
+def acquire_lock(path=None):
+    """非阻塞 flock 互斥锁：拿到返回 fd，已被占用返回 None。
+    防止重叠调度/手工 --force 与定时任务并发时互相关闭对方的签到标签页；
+    进程退出（含异常终止）时内核自动释放。"""
+    path = path or LOCK_FILE
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+    except OSError:
+        return None
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        return None
+    return fd
+
+
 def main():
     args = sys.argv[1:]
     force = "--force" in args
@@ -470,6 +490,9 @@ def main():
     state = load_state()
     if not force and state.get("last_success_date") == today:
         log("论坛今日（%s）已签到，跳过" % today)
+        return 0
+    if acquire_lock() is None:
+        log("另一个签到实例正在运行，跳过本次")
         return 0
 
     log("开始检查今日签到（论坛日期 %s UTC%s）" % (today, "，强制" if force else ""))

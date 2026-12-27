@@ -136,6 +136,10 @@ def main():
         log("run end ok=%s" % ok)
         return 0 if ok else 3
 
+    if wc.acquire_lock("ui") is None:
+        log("another UI run is active, skip")
+        return 0
+
     pid = wc.ensure_wechat(log)
     if not pid:
         return 2
@@ -179,15 +183,11 @@ def main():
         log("click xmh slot %d at (%d,%d)" % (idx, cx, cy))
         before = wc.token_sig("xmh_token")
         wc.helper("click", cx, cy)
-        # 重启后首次冷启动小程序较慢：最多等 30s 让 token 刷新
-        for _ in range(60):
-            time.sleep(0.5)
-            if any(w.get("name") == "星妈会" for w in wc.windows()):
-                opened = True
-            if wc.token_sig("xmh_token") != before:
-                refreshed = True
-                log("token refreshed (md5/mtime changed)")
-                break
+        # 重启后首次冷启动小程序较慢：最多等 30s 让 token 刷新；
+        # 已打开但 token 未变化（缓存登录态）时再等 1.5s 即可（token 刷新优先判定）
+        opened, refreshed = wc.wait_open_or_token("星妈会", "xmh_token", before)
+        if refreshed:
+            log("token refreshed (md5/mtime changed)")
         if opened or refreshed:
             break
         log("attempt %d did not open xmh mini program, retry navigating" % (attempt + 1))
@@ -197,15 +197,9 @@ def main():
         log("fallback: click slot 0 without template match")
         before = wc.token_sig("xmh_token")
         wc.helper("click", *wc.SLOT_CENTERS[0])
-        for _ in range(20):
-            time.sleep(0.5)
-            if any(w.get("name") == "星妈会" for w in wc.windows()):
-                opened = True
-            if wc.token_sig("xmh_token") != before:
-                refreshed = True
-                break
-            if opened:
-                break
+        opened, refreshed = wc.wait_open_or_token(
+            "星妈会", "xmh_token", before, timeout=10.0, grace=0.0
+        )
 
     if not opened and not refreshed:
         log("FAIL: could not open 星妈会 mini program via UI")
