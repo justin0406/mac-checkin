@@ -41,6 +41,17 @@ import urllib.parse
 import urllib.request
 from urllib.parse import urlparse
 
+# 共享日志截断入口：安装时 wechat_common.py 会复制到 SBCheckin 同目录；
+# 仓库内直接运行时从仓库根 mac/ 目录加载。缺失时退回原追加写（不致命）。
+_HERE = os.path.dirname(os.path.abspath(__file__))
+for _cand in (_HERE, os.path.join(os.path.dirname(os.path.dirname(_HERE)), "mac")):
+    if os.path.isfile(os.path.join(_cand, "wechat_common.py")) and _cand not in sys.path:
+        sys.path.insert(0, _cand)
+try:
+    import wechat_common as _wc
+except Exception:  # noqa: BLE001 - 日志增强失败不影响签到主流程
+    _wc = None
+
 HOME = os.path.expanduser("~")
 APP_DIR = HOME + "/Library/Application Support/SBCheckin"
 STATE_FILE = APP_DIR + "/state.json"
@@ -69,6 +80,9 @@ def log(msg):
     line = "%s %s" % (now_str(), msg)
     print(line, flush=True)
     try:
+        if _wc is not None:
+            _wc.append_log(LOG_FILE, line)
+            return
         os.makedirs(os.path.dirname(LOG_FILE), exist_ok=True)
         with open(LOG_FILE, "a", encoding="utf-8") as f:
             f.write(line + "\n")

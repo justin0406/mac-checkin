@@ -72,6 +72,29 @@ class ParseStatsTest(unittest.TestCase):
         self.assertIn("累计 81 天", body)
 
 
+class LogRotationTest(unittest.TestCase):
+    def test_log_uses_shared_append_log_and_truncates(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            old_log, old_max = sb_auto.LOG_FILE, os.environ.get("CHECKIN_LOG_MAX_BYTES")
+            sb_auto.LOG_FILE = os.path.join(d, "sub", "sb-auto.log")
+            os.environ["CHECKIN_LOG_MAX_BYTES"] = "120"
+            try:
+                for index in range(20):
+                    sb_auto.log("line-%02d-%s" % (index, "x" * 20))
+            finally:
+                sb_auto.LOG_FILE = old_log
+                if old_max is None:
+                    os.environ.pop("CHECKIN_LOG_MAX_BYTES", None)
+                else:
+                    os.environ["CHECKIN_LOG_MAX_BYTES"] = old_max
+            with open(os.path.join(d, "sub", "sb-auto.log"), encoding="utf-8") as fh:
+                body = fh.read()
+            self.assertLessEqual(len(body.encode("utf-8")), 120)
+            self.assertIn("line-19", body)
+            self.assertNotIn("line-00", body)
+
+
 class LockTest(unittest.TestCase):
     def test_flock_is_exclusive_per_lock_file(self):
         import tempfile
