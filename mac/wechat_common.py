@@ -401,6 +401,9 @@ def run_miniapp_task(spec):
             break
     rc, out, err = helper("place", pid, "微信", WX_X, WX_Y, WX_W, WX_H)
     log("place main window: %s %s" % (out, err))
+    if rc != 0:
+        # MC-14：WeChatAuto place 现在以非 0 表达 AX 失败（如 -25204 无辅助功能权限）
+        log("place main window failed rc=%s: %s" % (rc, err or out))
     time.sleep(0.5)
     activate_wechat(pid)
 

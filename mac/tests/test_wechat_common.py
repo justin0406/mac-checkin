@@ -384,6 +384,24 @@ class RunMiniappTaskTest(unittest.TestCase):
         self.assertIn("cron1: pupu_signin line1", joined)
         self.assertIn("cron2: pupu_signin line1", joined)
 
+    def test_place_failure_is_logged_explicitly(self):
+        # MC-14：Swift 助手 place 非 0 退出（如 AX 无权限 -25204）时 Python 侧记录明确失败日志
+        def failing_place(*args, **kw):
+            self.helper_calls.append(args)
+            if args and args[0] == "place":
+                return 1, "place '微信' move=-25204 size=-25204", ""
+            if args and args[0] == "close":
+                self.closed.append(tuple(args[1:]))
+            return 0, "", ""
+
+        wc.helper = failing_place
+        wc.wait_open_or_token = lambda title, key, before, **kw: (True, False)
+        wc.store_read = lambda key: "2026-12-27" if key == "pp_done" else ""
+        wc.surge_cron = lambda name: (0, "pupu_signin ok")
+        rc = wc.run_miniapp_task(self.make_spec())
+        self.assertEqual(rc, 0, "place 失败不直接中止，仍尝试继续流程")
+        self.assertIn("place main window failed rc=1", "\n".join(self.logs))
+
     def test_ensure_wechat_failure_returns_2(self):
         wc.ensure_wechat = lambda log: None
         rc = wc.run_miniapp_task(self.make_spec())
