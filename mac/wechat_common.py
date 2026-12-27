@@ -241,8 +241,26 @@ def mini_row_state(log=None, prefix="wechat-auto-"):
         x, y = MINI_ROW_LOCAL
         if x >= w or y >= h:
             return None
-        r, g, b = im.getpixel((x, y))
-        return g > 110 and (g - r) > 50 and (g - b) > 20
+        # 多像素投票：取 MINI_ROW_LOCAL 的 3×3 邻域（MC-9），避免单像素因微信主题/
+        # 高亮色微调持续误判；至少 1/3 像素为高亮绿色才算选中。未命中时记录中心 RGB 便于排障。
+        greens = 0
+        total = 0
+        center = None
+        for dy in (-1, 0, 1):
+            for dx in (-1, 0, 1):
+                xx, yy = x + dx, y + dy
+                if not (0 <= xx < w and 0 <= yy < h):
+                    continue
+                r, g, b = im.getpixel((xx, yy))
+                total += 1
+                if dx == 0 and dy == 0:
+                    center = (r, g, b)
+                if g > 110 and (g - r) > 50 and (g - b) > 20:
+                    greens += 1
+        ok = total > 0 and greens * 3 >= total
+        if not ok:
+            log("mini_row_state: not highlighted (green=%d/%d center=%s)" % (greens, total, center))
+        return ok
     except Exception as e:
         log("mini_row_state error: %s" % e)
         return None
@@ -301,14 +319,154 @@ def navigate_to_mini_panel(log, pid, mini_row_state_fn):
     time.sleep(0.9)
     helper("click", *CLICK_COMPASS)
     time.sleep(1.0)
-    # 已选中后绝不再点（再点会取消选中）。
+    # 已选中后绝不再点（再点会取消选中）。颜色判定持续 False 时最多点 2 次：
+    # 奇数上限保证最终处于选中态而不是偶数次翻转回未选中；仍未确认则记日志。
     # 截图不可用（无屏幕录制权限）时只盲点一次，之后走 slot 0 兜底。
-    for _ in range(6):
-        state = mini_row_state_fn()
-        if state is True:
-            break
+    state = mini_row_state_fn()
+    clicks = 0
+    while state is not True and clicks < 2:
         helper("click", *CLICK_MINI_ROW)
+        clicks += 1
         time.sleep(1.1)
         if state is None:
             break
+        state = mini_row_state_fn()
+    if state is not True and state is not None:
+        log("mini row not confirmed selected")
     time.sleep(0.8)
+
+
+def trigger_cron(day, cron_name, done_key, line_match, log, tries=3, retry_sleep=2.0, initial_sleep=0.0):
+    """触发 Surge cron 直到 store[done_key] == day 或次数用尽，返回是否完成。
+    rc != 0 记日志并停止重试；只记录包含 line_match 的输出行（不输出完整脚本日志）。"""
+    if initial_sleep > 0:
+        time.sleep(initial_sleep)
+    ok = False
+    for i in range(tries):
+        rc, out = surge_cron(cron_name)
+        if rc != 0:
+            log("cron%d error: %s" % (i + 1, out[:160]))
+            break
+        for line in out.splitlines():
+            if line_match in line:
+                log("cron%d: %s" % (i + 1, line.strip()))
+        ok = store_read(done_key) == day
+        if ok:
+            break
+        if i < tries - 1:
+            time.sleep(retry_sleep)
+    return ok
+
+
+def run_miniapp_task(spec):
+    """朴朴 / 星妈会共用的微信小程序自动化主流程（MC-5）：
+    ensure_wechat → 关闭旧窗口 → 固定主窗口 → 会话/发现/小程序导航 →
+    最多 3 轮（找 slot → 点击 → 等窗口出现或 token 刷新）→ 兜底 slot →
+    触发 Surge cron（重试直到 done_key == day）→ 关闭小程序窗口。
+
+    spec 字段：
+      window_title   小程序窗口标题（如 "朴朴超市" / "星妈会"）
+      label          日志里的流程名（"mini program" / "xmh mini program"）
+      day            当天日期串（写 done_key 的格式，由调用方决定是否补零）
+      token_key      Surge 持久化 token 键
+      done_key       完成标记键
+      cron_name      Surge cron 脚本名
+      cron_log_match 只记录输出里包含该子串的行
+      find_slot      无参函数 → slot 索引或 None（截图识别，由各脚本提供）
+      fallback_slot  截图不可用时的兜底 slot 索引
+      no_slot_msg    本轮未识别到 slot 的日志
+      fallback_msg   走兜底的日志
+      shot_prefix    mini_row_state 临时截图前缀
+      cron_retry_sleep / cron_initial_sleep / close_sleep  可选等待（默认 3.0 / 2.0 / 1.0）
+      log            日志函数
+
+    返回退出码：0=今日已完成，2=微信不可用，3=打开小程序失败或未完成。
+    """
+    log = spec["log"]
+    title = spec["window_title"]
+    label = spec["label"]
+    day = spec["day"]
+    token_key = spec["token_key"]
+    done_key = spec["done_key"]
+
+    pid = ensure_wechat(log)
+    if not pid:
+        return 2
+
+    # 关闭旧的小程序窗口，固定微信主窗口位置与大小
+    for w in windows():
+        if w.get("name") == title:
+            helper("close", pid, title)
+            time.sleep(0.8)
+            break
+    rc, out, err = helper("place", pid, "微信", WX_X, WX_Y, WX_W, WX_H)
+    log("place main window: %s %s" % (out, err))
+    if rc != 0:
+        # MC-14：WeChatAuto place 现在以非 0 表达 AX 失败（如 -25204 无辅助功能权限）
+        log("place main window failed rc=%s: %s" % (rc, err or out))
+    time.sleep(0.5)
+    activate_wechat(pid)
+
+    def navigate():
+        navigate_to_mini_panel(log, pid, lambda: mini_row_state(log, spec.get("shot_prefix", "wechat-auto-")))
+
+    def wait_slot(timeout=9.0):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            idx = spec["find_slot"]()
+            if idx is not None:
+                return idx
+            time.sleep(0.8)
+        return None
+
+    navigate()
+    opened = False
+    refreshed = False
+    found_any = False
+    for attempt in range(3):
+        idx = wait_slot(9.0)
+        if idx is None:
+            log("attempt %d: %s" % (attempt + 1, spec["no_slot_msg"]))
+            navigate()
+            continue
+        found_any = True
+        cx, cy = SLOT_CENTERS[idx]
+        log("click %s slot %d at (%d,%d)" % (label, idx, cx, cy))
+        before = token_sig(token_key)
+        helper("click", cx, cy)
+        # 等待小程序窗口出现或 token 刷新（最多 30s；重启后首次冷启动可能超过 12s）；
+        # 已打开但 token 未变化（同一天内重复打开时缓存登录态），再等 1.5s 即可
+        opened, refreshed = wait_open_or_token(title, token_key, before)
+        if refreshed:
+            log("token refreshed (md5/mtime changed)")
+        if opened or refreshed:
+            break
+        log("attempt %d did not open %s, retry navigating" % (attempt + 1, label))
+        navigate()
+
+    if not opened and not refreshed and not found_any:
+        # 截图识别不可用时的兜底：点任务固定位置，由调用方决定具体 slot 与说明
+        log(spec["fallback_msg"])
+        before = token_sig(token_key)
+        helper("click", *SLOT_CENTERS[spec["fallback_slot"]])
+        opened, refreshed = wait_open_or_token(title, token_key, before, timeout=10.0, grace=0.0)
+
+    if not opened and not refreshed:
+        log("FAIL: could not open %s via UI" % title)
+        return 3
+    log("%s opened=%s token_refreshed=%s" % (label, opened, refreshed))
+
+    # 给脚本留时间完成请求捕获，然后立即触发 Surge 打卡（最多 3 次直到 done_key 写入）
+    ok = trigger_cron(
+        day, spec["cron_name"], done_key, spec["cron_log_match"], log,
+        tries=3,
+        retry_sleep=spec.get("cron_retry_sleep", 3.0),
+        initial_sleep=spec.get("cron_initial_sleep", 2.0),
+    )
+    log("%s=%s done_today=%s" % (done_key, store_read(done_key), ok))
+
+    # 关闭小程序窗口，保持桌面干净
+    time.sleep(spec.get("close_sleep", 1.0))
+    helper("close", pid, title)
+    log("run end ok=%s" % ok)
+    return 0 if ok else 3

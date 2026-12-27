@@ -60,23 +60,27 @@ class ShotPathTest(unittest.TestCase):
 
 @unittest.skipUnless(PIL_OK, "Pillow not installed")
 class MiniRowStateTest(unittest.TestCase):
-    def _make(self, green_at):
+    def _make(self, green_at, block=True):
         from PIL import Image
         d = tempfile.mkdtemp()
         path = os.path.join(d, "shot.png")
         im = Image.new("RGB", (wc.WX_W, wc.WX_H), (0, 0, 0))
-        im.putpixel(green_at, (0, 200, 0))
+        if block:
+            for dy in (-1, 0, 1):
+                for dx in (-1, 0, 1):
+                    im.putpixel((green_at[0] + dx, green_at[1] + dy), (0, 200, 0))
+        else:
+            im.putpixel(green_at, (0, 200, 0))
         im.save(path)
         return path
 
-    def test_uses_window_local_coords(self):
-        path = self._make(wc.MINI_ROW_LOCAL)
+    def _state(self, path):
         old_env = os.environ.get("WECHAT_AUTO_SHOT")
         old_helper = wc.helper
         os.environ["WECHAT_AUTO_SHOT"] = path
         wc.helper = lambda *a, **k: (0, "", "")
         try:
-            self.assertTrue(wc.mini_row_state())
+            return wc.mini_row_state()
         finally:
             wc.helper = old_helper
             if old_env is None:
@@ -84,20 +88,60 @@ class MiniRowStateTest(unittest.TestCase):
             else:
                 os.environ["WECHAT_AUTO_SHOT"] = old_env
 
+    def test_uses_window_local_coords(self):
+        self.assertTrue(self._state(self._make(wc.MINI_ROW_LOCAL)))
+
+    def test_single_stray_pixel_does_not_count_as_highlighted(self):
+        self.assertFalse(self._state(self._make(wc.MINI_ROW_LOCAL, block=False)),
+                         "MC-9：单像素绿色不再判为已选中")
+
     def test_old_screen_absolute_coord_does_not_match(self):
-        path = self._make((wc.WX_X + 100, wc.WX_Y + 266))
-        old_env = os.environ.get("WECHAT_AUTO_SHOT")
-        old_helper = wc.helper
-        os.environ["WECHAT_AUTO_SHOT"] = path
-        wc.helper = lambda *a, **k: (0, "", "")
-        try:
-            self.assertFalse(wc.mini_row_state())
-        finally:
-            wc.helper = old_helper
-            if old_env is None:
-                os.environ.pop("WECHAT_AUTO_SHOT", None)
-            else:
-                os.environ["WECHAT_AUTO_SHOT"] = old_env
+        self.assertFalse(self._state(self._make((wc.WX_X + 100, wc.WX_Y + 266))))
+
+
+class NavigateToMiniPanelTest(unittest.TestCase):
+    """MC-9：高亮判定持续 False 时最多点 2 次，未确认时记日志。"""
+
+    def setUp(self):
+        self.saved = (wc.activate_wechat, wc.helper, wc.time.sleep)
+        self.clicks = []
+        self.logs = []
+        wc.activate_wechat = lambda pid=None: None
+        wc.time.sleep = lambda s: None
+
+        def fake_helper(*args):
+            if args and args[0] == "click":
+                self.clicks.append(args[1:])
+            return 0, "", ""
+
+        wc.helper = fake_helper
+
+    def tearDown(self):
+        wc.activate_wechat, wc.helper, wc.time.sleep = self.saved
+
+    def _mini_clicks(self):
+        return [c for c in self.clicks if c == wc.CLICK_MINI_ROW]
+
+    def test_not_selected_clicks_at_most_twice_and_logs(self):
+        wc.navigate_to_mini_panel(self.logs.append, 4242, lambda: False)
+        self.assertEqual(len(self._mini_clicks()), 2, "持续 False 最多点 2 次，不再翻转成未选中")
+        self.assertIn("mini row not confirmed selected", "\n".join(self.logs))
+
+    def test_already_selected_clicks_zero_times(self):
+        wc.navigate_to_mini_panel(self.logs.append, 4242, lambda: True)
+        self.assertEqual(len(self._mini_clicks()), 0)
+        self.assertNotIn("mini row not confirmed selected", "\n".join(self.logs))
+
+    def test_confirmed_on_second_check_clicks_once(self):
+        states = [False, True]
+        wc.navigate_to_mini_panel(self.logs.append, 4242, lambda: states.pop(0))
+        self.assertEqual(len(self._mini_clicks()), 1)
+        self.assertNotIn("mini row not confirmed selected", "\n".join(self.logs))
+
+    def test_screenshot_unavailable_blind_clicks_once(self):
+        wc.navigate_to_mini_panel(self.logs.append, 4242, lambda: None)
+        self.assertEqual(len(self._mini_clicks()), 1, "截图不可用时只盲点一次")
+        self.assertNotIn("mini row not confirmed selected", "\n".join(self.logs))
 
 
 class WaitOpenOrTokenTest(unittest.TestCase):
@@ -204,6 +248,267 @@ class XmhRefreshTest(unittest.TestCase):
 
     def test_xmh_day_matches_padded(self):
         self.assertEqual(xmh.day_str(time.strptime("2026-01-05", "%Y-%m-%d")), "2026-01-05")
+
+
+class RunMiniappTaskTest(unittest.TestCase):
+    """MC-5：用假 helper/windows/token/surge_cron/假时钟驱动共享 run_miniapp_task。"""
+
+    def setUp(self):
+        self.saved = {
+            "ensure_wechat": wc.ensure_wechat,
+            "windows": wc.windows,
+            "helper": wc.helper,
+            "activate_wechat": wc.activate_wechat,
+            "navigate_to_mini_panel": wc.navigate_to_mini_panel,
+            "mini_row_state": wc.mini_row_state,
+            "wait_open_or_token": wc.wait_open_or_token,
+            "surge_cron": wc.surge_cron,
+            "store_read": wc.store_read,
+            "token_sig": wc.token_sig,
+            "sleep": wc.time.sleep,
+            "time": wc.time.time,
+        }
+        self.now = 5000.0
+        self.logs = []
+        self.events = []
+        self.helper_calls = []
+        self.closed = []
+        self.cron_calls = []
+        wc.time.sleep = lambda s: setattr(self, "now", self.now + s)
+        wc.time.time = lambda: self.now
+        wc.ensure_wechat = lambda log: 4242
+        wc.windows = lambda: []
+        wc.activate_wechat = lambda pid=None: None
+        wc.navigate_to_mini_panel = lambda log, pid, fn: self.events.append("navigate")
+        wc.mini_row_state = lambda log=None, prefix="wechat-auto-": True
+
+        def fake_helper(*args, **kw):
+            self.helper_calls.append(args)
+            if args and args[0] == "place":
+                return 0, "place ok", ""
+            if args and args[0] == "close":
+                self.closed.append(tuple(args[1:]))
+                return 0, "closed=1", ""
+            return 0, "", ""
+
+        wc.helper = fake_helper
+        wc.token_sig = lambda key: ("sig", 1)
+        wc.store_read = lambda key: ""
+        wc.surge_cron = lambda name: (0, "")
+
+    def tearDown(self):
+        for name, fn in self.saved.items():
+            if name == "sleep":
+                wc.time.sleep = fn
+            elif name == "time":
+                wc.time.time = fn
+            else:
+                setattr(wc, name, fn)
+
+    def make_spec(self, **over):
+        spec = {
+            "window_title": "朴朴超市",
+            "label": "mini program",
+            "day": "2026-12-27",
+            "token_key": "pp_pupu_token",
+            "done_key": "pp_done",
+            "cron_name": "pupu_signin_cron",
+            "cron_log_match": "pupu_signin",
+            "find_slot": lambda: 0,
+            "fallback_slot": wc.COMMON_FIRST_INDEX,
+            "no_slot_msg": "no green slot detected in 9s",
+            "fallback_msg": "fallback: click 我的常用 slot 0 without detection",
+            "shot_prefix": "wechat-auto-",
+            "log": self.logs.append,
+        }
+        spec.update(over)
+        return spec
+
+    def test_happy_path_closes_window_and_returns_zero(self):
+        wc.wait_open_or_token = lambda title, key, before, **kw: (True, False)
+        wc.store_read = lambda key: "2026-12-27" if key == "pp_done" else ""
+        wc.surge_cron = lambda name: (self.cron_calls.append(name) or (0, "other line\npupu_signin ok"))
+        rc = wc.run_miniapp_task(self.make_spec())
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.closed, [(4242, "朴朴超市")], "正常结束必须关闭小程序窗口")
+        self.assertEqual(self.cron_calls, ["pupu_signin_cron"])
+        self.assertEqual(self.events.count("navigate"), 1)
+        self.assertIn(("click", wc.SLOT_CENTERS[0][0], wc.SLOT_CENTERS[0][1]), self.helper_calls)
+        joined = "\n".join(self.logs)
+        self.assertIn("run end ok=True", joined)
+        self.assertIn("cron1: pupu_signin ok", joined)
+        self.assertNotIn("other line", joined, "只记录匹配前缀的 cron 输出行")
+
+    def test_no_slot_three_rounds_then_fallback(self):
+        wc.wait_open_or_token = lambda title, key, before, **kw: (True, False)
+        wc.store_read = lambda key: "2026-12-27" if key == "pp_done" else ""
+        wc.surge_cron = lambda name: (0, "")
+        spec = self.make_spec(find_slot=lambda: None)
+        rc = wc.run_miniapp_task(spec)
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.events.count("navigate"), 4, "初始导航 1 次 + 3 轮失败后各重试 1 次")
+        fallback_center = wc.SLOT_CENTERS[spec["fallback_slot"]]
+        self.assertIn(("click", fallback_center[0], fallback_center[1]), self.helper_calls,
+                      "3 轮未识别后应点击兜底 slot")
+        joined = "\n".join(self.logs)
+        self.assertEqual(joined.count("no green slot detected in 9s"), 3)
+        self.assertIn("fallback: click 我的常用 slot 0 without detection", joined)
+        self.assertEqual(self.closed, [(4242, "朴朴超市")])
+
+    def test_cron_nonzero_rc_logged_once_and_window_closed(self):
+        wc.wait_open_or_token = lambda title, key, before, **kw: (True, False)
+        wc.surge_cron = lambda name: (self.cron_calls.append(name) or (1, "surge boom"))
+        rc = wc.run_miniapp_task(self.make_spec())
+        self.assertEqual(rc, 3)
+        self.assertEqual(self.cron_calls, ["pupu_signin_cron"], "cron 非 0 不再重试")
+        self.assertIn("cron1 error: surge boom", "\n".join(self.logs))
+        self.assertEqual(self.closed, [(4242, "朴朴超市")], "cron 失败也必须关闭小程序窗口")
+        self.assertIn("run end ok=False", "\n".join(self.logs))
+
+    def test_cron_retries_until_done(self):
+        wc.wait_open_or_token = lambda title, key, before, **kw: (True, False)
+        state = {"n": 0}
+
+        def fake_read(key):
+            if key == "pp_done":
+                state["n"] += 1
+                return "" if state["n"] == 1 else "2026-12-27"
+            return ""
+
+        wc.store_read = fake_read
+        wc.surge_cron = lambda name: (self.cron_calls.append(name) or (0, "pupu_signin line1"))
+        rc = wc.run_miniapp_task(self.make_spec())
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(self.cron_calls), 2)
+        joined = "\n".join(self.logs)
+        self.assertIn("cron1: pupu_signin line1", joined)
+        self.assertIn("cron2: pupu_signin line1", joined)
+
+    def test_place_failure_is_logged_explicitly(self):
+        # MC-14：Swift 助手 place 非 0 退出（如 AX 无权限 -25204）时 Python 侧记录明确失败日志
+        def failing_place(*args, **kw):
+            self.helper_calls.append(args)
+            if args and args[0] == "place":
+                return 1, "place '微信' move=-25204 size=-25204", ""
+            if args and args[0] == "close":
+                self.closed.append(tuple(args[1:]))
+            return 0, "", ""
+
+        wc.helper = failing_place
+        wc.wait_open_or_token = lambda title, key, before, **kw: (True, False)
+        wc.store_read = lambda key: "2026-12-27" if key == "pp_done" else ""
+        wc.surge_cron = lambda name: (0, "pupu_signin ok")
+        rc = wc.run_miniapp_task(self.make_spec())
+        self.assertEqual(rc, 0, "place 失败不直接中止，仍尝试继续流程")
+        self.assertIn("place main window failed rc=1", "\n".join(self.logs))
+
+    def test_ensure_wechat_failure_returns_2(self):
+        wc.ensure_wechat = lambda log: None
+        rc = wc.run_miniapp_task(self.make_spec())
+        self.assertEqual(rc, 2)
+        self.assertEqual(self.events, [])
+        self.assertEqual(self.cron_calls, [])
+        self.assertEqual(self.closed, [])
+
+    def test_never_opens_retries_then_fails_without_close(self):
+        wc.wait_open_or_token = lambda title, key, before, **kw: (False, False)
+        rc = wc.run_miniapp_task(self.make_spec())
+        self.assertEqual(rc, 3)
+        self.assertEqual(self.events.count("navigate"), 4)
+        self.assertEqual(self.closed, [])
+        self.assertIn("FAIL: could not open 朴朴超市 via UI", "\n".join(self.logs))
+
+    def test_opened_without_token_change_returns_well_under_30s(self):
+        wc.wait_open_or_token = self.saved["wait_open_or_token"]
+        wc.windows = lambda: [{"name": "朴朴超市"}]
+        wc.store_read = lambda key: "2026-12-27" if key == "pp_done" else ""
+        wc.surge_cron = lambda name: (0, "pupu_signin ok")
+        started = self.now
+        rc = wc.run_miniapp_task(self.make_spec())
+        self.assertEqual(rc, 0)
+        # 0.5 place + 1.5 宽限 + 2.0 cron 前等待 + 1.0 关窗前等待，远小于 30s 超时
+        self.assertLess(self.now - started, 8.0)
+        joined = "\n".join(self.logs)
+        self.assertIn("mini program opened=True token_refreshed=False", joined)
+        self.assertEqual(self.closed[-1], (4242, "朴朴超市"))
+
+
+class MainFlowTest(unittest.TestCase):
+    """pupu_auto.main / xmh_auto.main 的跳过、互斥与只看 cron 分支。"""
+
+    def test_pupu_skips_when_done_today(self):
+        pupu = load("mac/pupu_auto.py", "pupu_auto_test")
+        saved = (pupu.log, sys.argv, pupu.wc.today_unpadded, pupu.wc.store_read,
+                 pupu.wc.acquire_lock, pupu.wc.run_miniapp_task)
+        calls = []
+        pupu.log = lambda m: None
+        pupu.wc.today_unpadded = lambda: "2026-12-27"
+        pupu.wc.store_read = lambda k: "2026-12-27"
+        pupu.wc.acquire_lock = lambda name: calls.append("lock")
+        pupu.wc.run_miniapp_task = lambda spec: calls.append("run")
+        sys.argv = ["pupu_auto.py"]
+        try:
+            self.assertEqual(pupu.main(), 0)
+            self.assertEqual(calls, [], "今日已完成不应抢锁或走 UI")
+        finally:
+            pupu.log, sys.argv, pupu.wc.today_unpadded, pupu.wc.store_read, \
+                pupu.wc.acquire_lock, pupu.wc.run_miniapp_task = saved
+
+    def test_pupu_lock_busy_skips(self):
+        pupu = load("mac/pupu_auto.py", "pupu_auto_test")
+        saved_logs = []
+        saved = (pupu.log, sys.argv, pupu.wc.today_unpadded, pupu.wc.store_read,
+                 pupu.wc.acquire_lock, pupu.wc.run_miniapp_task)
+        pupu.log = saved_logs.append
+        pupu.wc.today_unpadded = lambda: "2026-12-27"
+        pupu.wc.store_read = lambda k: ""
+        pupu.wc.acquire_lock = lambda name: None
+        pupu.wc.run_miniapp_task = lambda spec: saved_logs.append("SHOULD NOT RUN")
+        sys.argv = ["pupu_auto.py", "--force"]
+        try:
+            self.assertEqual(pupu.main(), 0)
+            self.assertIn("another UI run is active, skip", "\n".join(saved_logs))
+            self.assertNotIn("SHOULD NOT RUN", saved_logs)
+        finally:
+            pupu.log, sys.argv, pupu.wc.today_unpadded, pupu.wc.store_read, \
+                pupu.wc.acquire_lock, pupu.wc.run_miniapp_task = saved
+
+    def test_xmh_fresh_token_triggers_cron_only(self):
+        xmh = load("mac/xmh_auto.py", "xmh_auto_test")
+        saved = (xmh.log, sys.argv, xmh.token_needs_refresh, xmh.wc.store_read,
+                 xmh.wc.acquire_lock, xmh.wc.run_miniapp_task, xmh.trigger_xmh_cron)
+        calls = []
+        xmh.log = lambda m: None
+        xmh.token_needs_refresh = lambda: False
+        xmh.wc.store_read = lambda k: ""
+        xmh.wc.acquire_lock = lambda name: calls.append("lock")
+        xmh.wc.run_miniapp_task = lambda spec: calls.append("run")
+        xmh.trigger_xmh_cron = lambda day, tries=3: (calls.append(("cron", tries)) or True)
+        sys.argv = ["xmh_auto.py"]
+        try:
+            self.assertEqual(xmh.main(), 0)
+            self.assertEqual(calls, [("cron", 2)], "token 未过期时只触发 cron（今日未完成尝试 2 次）")
+        finally:
+            (xmh.log, sys.argv, xmh.token_needs_refresh, xmh.wc.store_read,
+             xmh.wc.acquire_lock, xmh.wc.run_miniapp_task, xmh.trigger_xmh_cron) = saved
+
+    def test_xmh_lock_busy_skips(self):
+        xmh = load("mac/xmh_auto.py", "xmh_auto_test")
+        saved = (xmh.log, sys.argv, xmh.token_needs_refresh, xmh.wc.acquire_lock,
+                 xmh.wc.run_miniapp_task)
+        logs = []
+        xmh.log = logs.append
+        xmh.token_needs_refresh = lambda: True
+        xmh.wc.acquire_lock = lambda name: None
+        xmh.wc.run_miniapp_task = lambda spec: logs.append("SHOULD NOT RUN")
+        sys.argv = ["xmh_auto.py", "--force"]
+        try:
+            self.assertEqual(xmh.main(), 0)
+            self.assertIn("another UI run is active, skip", "\n".join(logs))
+            self.assertNotIn("SHOULD NOT RUN", logs)
+        finally:
+            xmh.log, sys.argv, xmh.token_needs_refresh, xmh.wc.acquire_lock, \
+                xmh.wc.run_miniapp_task = saved
 
 
 if __name__ == "__main__":

@@ -39,13 +39,14 @@ func activate(_ pid: Int32) -> Int32 {
     if let app = NSRunningApplication(processIdentifier: pid) {
         let ok = app.activate(options: [.activateAllWindows])
         print("activate=\(ok)")
-        return 0
+        return ok ? 0 : 1
     }
     print("no app")
     return 1
 }
 func place(_ pid: Int32, _ title: String, _ x: Double, _ y: Double, _ w: Double, _ h: Double) -> Int32 {
     var count = 0
+    var failed = false
     for win in axWindows(pid) {
         let t = (attr(win, kAXTitleAttribute) as? String) ?? ""
         if t == title {
@@ -55,20 +56,28 @@ func place(_ pid: Int32, _ title: String, _ x: Double, _ y: Double, _ w: Double,
             let r2 = AXUIElementSetAttributeValue(win, kAXSizeAttribute as CFString, sv)
             AXUIElementPerformAction(win, kAXRaiseAction as CFString)
             print("place '\(t)' move=\(r1.rawValue) size=\(r2.rawValue)")
+            if r1 != .success || r2 != .success { failed = true }
             count += 1
         }
     }
     if count == 0 { print("no window '\(title)'"); return 1 }
-    return 0
+    // 错误码表达失败（MC-14）：AX 权限缺失/窗口不可移动时返回 1，调用方可据此记日志或重试。
+    return failed ? 1 : 0
 }
 func click(_ x: Double, _ y: Double) -> Int32 {
     let p = CGPoint(x: x, y: y)
     let src = CGEventSource(stateID: .hidSystemState)
-    CGEvent(mouseEventSource: src, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
+    guard let move = CGEvent(mouseEventSource: src, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left),
+          let down = CGEvent(mouseEventSource: src, mouseType: .leftMouseDown, mouseCursorPosition: p, mouseButton: .left),
+          let up = CGEvent(mouseEventSource: src, mouseType: .leftMouseUp, mouseCursorPosition: p, mouseButton: .left) else {
+        print("click event creation failed")
+        return 1
+    }
+    move.post(tap: .cghidEventTap)
     usleep(120000)
-    CGEvent(mouseEventSource: src, mouseType: .leftMouseDown, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
+    down.post(tap: .cghidEventTap)
     usleep(80000)
-    CGEvent(mouseEventSource: src, mouseType: .leftMouseUp, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
+    up.post(tap: .cghidEventTap)
     return 0
 }
 func closeWindow(_ pid: Int32, _ title: String) -> Int32 {
@@ -139,14 +148,17 @@ func listWindows() -> Int32 {
     } else { print("[]") }
     return 0
 }
+final class ShotResult: @unchecked Sendable {
+    var rc: Int32 = 1
+}
 func screenshot(_ path: String) -> Int32 {
     // SCContentFilter(desktopIndependentWindow:) 依赖 CoreGraphics 会话已初始化；
     // 纯命令行进程直接调用会触发 CGS_REQUIRE_INIT 断言崩溃，先初始化 NSApplication。
     let nsApp = NSApplication.shared
     nsApp.setActivationPolicy(.accessory)
     let sem = DispatchSemaphore(value: 0)
-    var rc: Int32 = 1
-    Task {
+    let result = ShotResult()
+    Task.detached {
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
             let wechat = content.windows.filter { w in
@@ -172,13 +184,17 @@ func screenshot(_ path: String) -> Int32 {
             let url = URL(fileURLWithPath: path)
             if let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) {
                 CGImageDestinationAddImage(dest, image, nil)
-                if CGImageDestinationFinalize(dest) { rc = 0 }
+                if CGImageDestinationFinalize(dest) { result.rc = 0 }
             }
         } catch { print("screenshot error: \(error)") }
         sem.signal()
     }
-    sem.wait()
-    return rc
+    // 超时上限（MC-14）：SCK 卡住时助手主动以非 0 退出，不依赖 Python 侧 run(timeout=15) 强杀。
+    if sem.wait(timeout: .now() + 10) == .timedOut {
+        print("screenshot timeout")
+        return 1
+    }
+    return result.rc
 }
 func screenSize() -> Int32 {
     if let s = NSScreen.main { print("\(s.frame.width) \(s.frame.height) scale=\(s.backingScaleFactor)") }

@@ -63,11 +63,13 @@ bash mac/install.sh --uninstall     # 卸载全部 LaunchAgent 与复制到本�
 ├── README.md                    本文件（4 个 macOS 签到任务总览）
 ├── LICENSE                      MIT
 ├── pupu/                        朴朴社群打卡（微信小程序；Surge / Surge Mac）
-│   ├── README.md · scripts/ · surge/ · tests/
+│   ├── README.md · src/（源码）· scripts/（构建产物）· surge/ · tests/
 ├── xmh/                         星妈会签到（微信小程序；Surge / Surge Mac）
-│   ├── README.md · scripts/ · surge/ · tests/
+│   ├── README.md · src/（源码）· scripts/（构建产物）· surge/ · tests/
 ├── qc/                          青瓷游戏签到（微信 H5；Surge Mac）
-│   ├── README.md · scripts/ · surge/ · tests/
+│   ├── README.md · src/（源码）· scripts/（构建产物）· surge/ · tests/
+├── shared/surge_core.js         三份 Surge 脚本共享基础层（Bark/通知/HTTP/日期），构建期内联
+├── tools/build.py               生成 */scripts/*.js；`--check` 校验产物与源码一致
 ├── sb/                          烧饼论坛签到（Safari + Stay + launchd）
 │   ├── README.md · sb-auto-signin.user.js · mac/ · tests/
 ├── mac/                         共享 macOS 自动化工具（朴朴/星妈会 + 统一安装入口 + 巡检）
@@ -80,6 +82,7 @@ bash mac/install.sh --uninstall     # 卸载全部 LaunchAgent 与复制到本�
 ## 开发与测试
 
 ```bash
+python3 tools/build.py --check                             # 发布脚本与 shared/surge_core.js + 各任务 src 一致
 node --check pupu/scripts/pupu_signin.js
 node pupu/tests/harness.js pupu/scripts/pupu_signin.js     # 47 条断言
 

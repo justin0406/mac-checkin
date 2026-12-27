@@ -3,6 +3,8 @@
 """版本一致性与许可证检查：脚本版本 == Surge 模块名 == README 当前版本。"""
 import pathlib
 import re
+import subprocess
+import sys
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -58,6 +60,14 @@ class VersionTest(unittest.TestCase):
         self.assertEqual(meta.group(1), readme.group(1))
         self.assertIn("log('v' + SCRIPT_VERSION + ' loaded'", src)
         self.assertNotRegex(src, r"log\('v\d+\.\d+\.\d+ loaded'")
+
+    def test_surge_scripts_match_build_output(self):
+        """MC-6：发布脚本必须等于 shared/surge_core.js + 各任务 src 的构建产物。"""
+        p = subprocess.run(
+            [sys.executable, str(ROOT / "tools" / "build.py"), "--check"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=15,
+        )
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 
     def test_license_mit_consistent(self):
         self.assertTrue(read("LICENSE").startswith("MIT License"))

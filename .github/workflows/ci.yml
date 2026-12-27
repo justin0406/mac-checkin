@@ -19,6 +19,12 @@ jobs:
         with:
           node-version: 22
 
+      - name: 安装 Pillow（确保截图识别用例不被静默跳过）
+        run: |
+          set -euo pipefail
+          python3 -m pip install --break-system-packages pillow
+          python3 -c 'import PIL; print("Pillow", PIL.__version__)'
+
       - name: 敏感信息静态检查
         run: |
           set -euo pipefail
@@ -38,11 +44,25 @@ jobs:
           node --check sb/sb-auto-signin.user.js
           node --check mac/tests/test_bark_consistency.js
           node --check sb/tests/test_userscript.js
-          python3 -m py_compile mac/pupu_auto.py mac/xmh_auto.py mac/wechat_common.py mac/watchdog.py sb/mac/sb_auto.py
+          python3 -m py_compile mac/pupu_auto.py mac/xmh_auto.py mac/wechat_common.py mac/watchdog.py sb/mac/sb_auto.py tools/build.py
           bash -n mac/install.sh
           bash -n mac/install_lib.sh
           bash -n sb/mac/install.sh
           bash -n mac/tests/test_install.sh
+
+      - name: Surge 脚本构建产物一致性
+        run: |
+          set -euo pipefail
+          python3 tools/build.py --check
+
+      - name: Shell 脚本静态检查（shellcheck）
+        run: |
+          set -euo pipefail
+          if ! command -v shellcheck >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y shellcheck
+          fi
+          shellcheck -S warning mac/install.sh mac/install_lib.sh sb/mac/install.sh
 
       - name: 行为测试（vm 假服务端）
         run: |
@@ -68,6 +88,7 @@ jobs:
           ! grep -Eq 'requires-body=[01]' pupu/surge/pupu_signin.sgmodule
           ! grep -q '^#!system=ios' pupu/surge/pupu_signin.sgmodule
           grep -q 'mac-checkin/main/pupu/scripts/pupu_signin.js' pupu/surge/pupu_signin.sgmodule
+          grep -q 'script-update-interval=86400' pupu/surge/pupu_signin.sgmodule
           # 全部任务统一为 macOS + Surge Mac 环境，不再包含 Loon 插件
           ! test -e pupu/loon
           ! test -e xmh/loon
@@ -121,3 +142,15 @@ jobs:
           grep -q 'com.justin.checkin-watchdog' mac/install.sh
           grep -q -- '--uninstall' mac/install.sh
           grep -q 'sb/mac/install.sh' mac/install.sh
+
+  swift:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Swift 助手类型检查与编译（WeChatAuto）
+        run: |
+          set -euo pipefail
+          swiftc -typecheck mac/src/WeChatAuto.swift
+          swiftc -O -o "$RUNNER_TEMP/WeChatAuto" mac/src/WeChatAuto.swift

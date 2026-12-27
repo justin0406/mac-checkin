@@ -1,3 +1,114 @@
+// ⚠ 自动生成文件，请勿直接编辑：由 tools/build.py 把 shared/surge_core.js 内联进 qc/src/qc_sign.js 生成。
+//   修改请改源文件后执行 `python3 tools/build.py`；`python3 tools/build.py --check` 校验一致性。
+/* ------------------------------------------------------------------
+ * Surge 脚本共享基础层（MC-6）。
+ * 由 tools/build.py 内联进各任务脚本：发布产物仍是完整单文件
+ * （Surge 远程脚本只能取单文件，不要改成运行时加载外部模块）。
+ *
+ * 任务脚本需在顶层定义以下配置（core 函数在入口调用时读取）：
+ *   VER / LOG_TAG / ARG / KEY_BARK
+ *   BARK_TITLE_PREFIX / BARK_GROUP
+ *   NOTIFY_TITLE_PREFIX / NOTIFY_SUBTITLE_DEFAULT
+ *   today()  —— 朴朴不补零，星妈会/青瓷补零（各自 date 口径有契约测试锁定）
+ * ------------------------------------------------------------------ */
+
+function read(k) { try { return $persistentStore.read(k) || ''; } catch (e) { return ''; } }
+function write(k, v) { try { $persistentStore.write(String(v), k); } catch (e) {} }
+function jparse(s) { try { return JSON.parse(s); } catch (e) { return null; } }
+function log(m) { try { console.log(LOG_TAG + m); } catch (e) {} }
+
+function dayStr(d) {
+  const p = function (n) { return (n < 10 ? '0' : '') + n; };
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+}
+
+/* ---------------- Bark 推送（可选，三个脚本共用 bark_url 配置键） ---------------- */
+// 支持三种配置形态：完整推送地址（官方/自托管，带子路径）、Bark device key（默认 api.day.app）、空（关闭）。
+function parseBark(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return null;
+  const m = /^(https?:\/\/.+?)\/([^\/?#]+)\/?$/.exec(s);
+  if (m) return { server: m[1].replace(/\/+$/, ''), key: m[2] };
+  if (/^https?:\/\//i.test(s)) return null;
+  if (/^[A-Za-z0-9_-]+$/.test(s)) return { server: 'https://api.day.app', key: s };
+  return null;
+}
+function barkConfig() {
+  let arg = '';
+  const m = /(?:^|[&?])bark=([^&\s]+)/.exec(ARG);
+  if (m) { try { arg = decodeURIComponent(m[1]); } catch (e) { arg = m[1]; } }
+  return parseBark(arg || read(KEY_BARK));
+}
+const pendingBark = [];
+function barkNotify(t, s, b) {
+  const cfg = barkConfig();
+  if (!cfg) return;
+  const payload = { device_key: cfg.key, title: BARK_TITLE_PREFIX + t, body: b || s || t, group: BARK_GROUP };
+  if (s) payload.subtitle = s;
+  pendingBark.push(new Promise(function (resolve) {
+    let settled = false;
+    const finish = function () { if (settled) return; settled = true; resolve(); };
+    try {
+      $httpClient.post({
+        url: cfg.server + '/push',
+        headers: { 'Content-Type': 'application/json; charset=utf-8' },
+        body: JSON.stringify(payload),
+      }, function (err, resp, data) {
+        if (err) log('bark: network error');
+        else {
+          const r = jparse(data);
+          if (r && r.code !== undefined && Number(r.code) !== 200) log('bark: code=' + r.code);
+        }
+        finish();
+      });
+    } catch (e) { log('bark: post failed'); finish(); }
+    setTimeout(finish, 8000);   // 兜底：Bark 请求无回调也不阻塞脚本结束
+  }));
+}
+// cron 模式在 $done 前等待所有 Bark 推送完成（最多 9 秒）；捕获模式不会调用 Bark
+function flushBark() {
+  if (!pendingBark.length) return Promise.resolve();
+  const list = pendingBark.splice(0, pendingBark.length);
+  return Promise.race([
+    Promise.all(list),
+    new Promise(function (resolve) { setTimeout(resolve, 9000); }),
+  ]);
+}
+
+function notify(t, s, b) {
+  try { $notification.post(NOTIFY_TITLE_PREFIX + t, s || NOTIFY_SUBTITLE_DEFAULT, b || ''); } catch (e) {}
+  // 拦截阶段（存在 $request）必须零阻塞、立即放行，绝不等待/发送 Bark
+  if (typeof $request === 'undefined') barkNotify(t, s, b);
+}
+// 当天只通知一次（用于失败/过期/已签等场景，避免刷屏）；key 为完整持久化键
+function notifyOnce(key, t, s, b) {
+  if (read(key) === today()) { log('notify suppressed: ' + t); return; }
+  write(key, today());
+  notify(t, s, b);
+}
+
+/* ---------------- HTTP（Promise 化：GET / POST / PUT） ---------------- */
+function request(method, url, headers, body) {
+  return new Promise(function (resolve) {
+    const opt = { url: url, headers: headers || {} };
+    if (body !== undefined && body !== null) opt.body = body;
+    const cb = function (err, resp, data) {
+      resolve({
+        err: err,
+        status: (resp && resp.status) || 0,
+        headers: (resp && resp.headers) || {},
+        body: data || '',
+      });
+    };
+    try {
+      const m = String(method || 'GET').toLowerCase();
+      if (m === 'post') $httpClient.post(opt, cb);
+      else if (m === 'put') $httpClient.put(opt, cb);
+      else $httpClient.get(opt, cb);
+    } catch (e) { resolve({ err: e, status: 0, headers: {}, body: '' }); }
+  });
+}
+
 /************************************************************
  * 青瓷签到 · 全自动（最强蜗牛 app_id=39）—— 单文件三模式
  *
@@ -66,100 +177,27 @@ const IS_RESPONSE = (typeof $response !== 'undefined');
 const IS_MAINTAIN = !IS_REQUEST && !IS_RESPONSE;   // cron / 手动运行
 
 // ---------------- 工具 ----------------
-function read(k) { try { return $persistentStore.read(k) || ''; } catch (e) { return ''; } }
-function write(k, v) { try { $persistentStore.write(String(v), k); } catch (e) {} }
-function dayStr(d) {
-  const p = function (n) { return (n < 10 ? '0' : '') + n; };
-  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
-}
-function localDay() { return dayStr(new Date()); }
+// 共享基础层 shared/surge_core.js（由 tools/build.py 内联）：read/write/dayStr/
+// jparse/log/parseBark/barkConfig/barkNotify/flushBark/notify/notifyOnce/request。
+// 日志只记分支与状态长度，绝不拼接 cookie/会话值——线上排障靠日志而不是靠误报通知。
+const LOG_TAG = '[qc_sign] ';
+const BARK_TITLE_PREFIX = '[青瓷签到] ';
+const BARK_GROUP = '青瓷签到';
+const NOTIFY_TITLE_PREFIX = '[青瓷签到] ';
+const NOTIFY_SUBTITLE_DEFAULT = '';
+
+function today() { return dayStr(new Date()); }
 function truthy(v) { return v === true || v === 1 || String(v).toLowerCase() === 'true' || String(v) === '1'; }
-function jparse(s) { try { return JSON.parse(s); } catch (e) { return null; } }
 
-// ---------------- Bark 推送（可选） ----------------
-// 支持三种配置形态：完整推送地址（官方/自托管，带子路径）、Bark device key（默认 api.day.app）、空（关闭）。
-function parseBark(raw) {
-  const s = String(raw || '').trim();
-  if (!s) return null;
-  const m = /^(https?:\/\/.+?)\/([^\/?#]+)\/?$/.exec(s);
-  if (m) return { server: m[1].replace(/\/+$/, ''), key: m[2] };
-  if (/^https?:\/\//i.test(s)) return null;
-  if (/^[A-Za-z0-9_-]+$/.test(s)) return { server: 'https://api.day.app', key: s };
-  return null;
+// 当天只提醒一次（按天占用 KEY_NOTE_<name>_<date>，cleanup() 滚动回收）
+function qcNotifyOnce(name, t, s, b) {
+  notifyOnce(KEY_NOTE + name + '_' + today(), t, s, b);
 }
-function barkConfig() {
-  let arg = '';
-  const m = /(?:^|[&?])bark=([^&\s]+)/.exec(ARG);
-  if (m) { try { arg = decodeURIComponent(m[1]); } catch (e) { arg = m[1]; } }
-  return parseBark(arg || read(KEY_BARK));
-}
-const pendingBark = [];
-function barkNotify(t, s, b) {
-  const cfg = barkConfig();
-  if (!cfg) return;
-  const payload = { device_key: cfg.key, title: '[青瓷签到] ' + t, body: b || s || t, group: '青瓷签到' };
-  if (s) payload.subtitle = s;
-  pendingBark.push(new Promise(function (resolve) {
-    let settled = false;
-    const finish = function () { if (settled) return; settled = true; resolve(); };
-    try {
-      $httpClient.post({
-        url: cfg.server + '/push',
-        headers: { 'Content-Type': 'application/json; charset=utf-8' },
-        body: JSON.stringify(payload),
-      }, function (err, resp, data) {
-        if (err) log('bark: network error');
-        else {
-          const r = jparse(data);
-          if (r && r.code !== undefined && Number(r.code) !== 200) log('bark: code=' + r.code);
-        }
-        finish();
-      });
-    } catch (e) { log('bark: post failed'); finish(); }
-    setTimeout(finish, 8000);   // 兜底：Bark 请求无回调也不阻塞脚本结束
-  }));
-}
-// cron 模式在 $done 前等待所有 Bark 推送完成（最多 9 秒）；捕获模式不会调用 Bark
-function flushBark() {
-  if (!pendingBark.length) return Promise.resolve();
-  const list = pendingBark.splice(0, pendingBark.length);
-  return Promise.race([
-    Promise.all(list),
-    new Promise(function (resolve) { setTimeout(resolve, 9000); }),
-  ]);
-}
-
-function notify(t, s, b) {
-  try { $notification.post('[青瓷签到] ' + t, s || '', b || ''); } catch (e) {}
-  barkNotify(t, s, b);
-}
-
-// 当天只提醒一次（用于失败/过期场景，避免刷屏）
-function notifyOnce(key, t, s, b) {
-  const k = KEY_NOTE + key + '_' + localDay();
-  if (read(k) === '1') return;
-  write(k, '1');
-  notify(t, s, b);
-}
-
-// 轻量日志（Surge 的脚本日志面板可见）：只记分支与状态长度，
-// 绝不拼接 cookie/会话值——线上排障靠日志而不是靠误报通知
-function log(m) { try { console.log('[qc_sign] ' + m); } catch (e) {} }
 
 function http(method, path, headers, body) {
-  return new Promise(function (resolve) {
-    const opt = { url: BASE + path, headers: Object.assign({}, headers) };
-    if (body) { opt.body = body; opt.headers['Content-Type'] = 'application/json'; }
-    const cb = function (err, resp, data) {
-      resolve({
-        err: err,
-        status: (resp && resp.status) || 0,
-        headers: (resp && resp.headers) || {},
-        body: data || '',
-      });
-    };
-    if (method === 'POST') $httpClient.post(opt, cb); else $httpClient.get(opt, cb);
-  });
+  const h = Object.assign({}, headers);
+  if (body) h['Content-Type'] = 'application/json';
+  return request(method, BASE + path, h, body || null);
 }
 
 function hdrs(cookie) {
@@ -316,7 +354,7 @@ function cleanup() {
 
 // ---------------- 维持（保活 + 签到） ----------------
 async function maintain() {
-  const day = localDay();
+  const day = today();
   if (read(KEY_CLEAN + day) !== '1') {
     cleanup();
     write(KEY_CLEAN + day, '1');
@@ -324,7 +362,7 @@ async function maintain() {
 
   const stored = read(KEY_CK);
   if (!stored) {
-    notifyOnce('nocap', '尚未捕获会话', '在微信里打开一次活动页', '之后即可自动签到');
+    qcNotifyOnce('nocap', '尚未捕获会话', '在微信里打开一次活动页', '之后即可自动签到');
     return;
   }
   // 旧版本存的是整串 Cookie，统一收敛成 PHPSESSID（保持请求头 < 1KB，避免被拆分）
@@ -342,7 +380,7 @@ async function maintain() {
     const msg = String(mj.message || '');
     if (mj.code === 401 || mj.code === 403 || /登录|鉴权|授权|未登录|超时/.test(msg)) {
       log('my: auth rejected (code=' + mj.code + ') → notify once');
-      notifyOnce('dead', '会话已失效', '在微信里打开一次活动页', '打开后会自动恢复');
+      qcNotifyOnce('dead', '会话已失效', '在微信里打开一次活动页', '打开后会自动恢复');
     } else {
       log('my: code=' + mj.code + ' (silent, retry next run)');
     }
@@ -362,12 +400,12 @@ async function maintain() {
   log('sign: ' + (res.ok ? 'ok (already=' + !!res.already + ', total=' + (res.total || 0) + ')' : 'fail: ' + (res.reason || '')));
   if (res.ok) {
     write(KEY_DONE + day, '1');
-    if (res.already) notifyOnce('already', '今日已签到', res.role || '', '累计 ' + res.total + ' 天');
+    if (res.already) qcNotifyOnce('already', '今日已签到', res.role || '', '累计 ' + res.total + ' 天');
     else notify('签到成功 ✅', res.role || '', '累计签到 ' + res.total + ' 天');
   } else if (res.reason === '网络异常') {
     // 下个整点重试
   } else {
-    notifyOnce('fail', '签到未完成', res.reason || '', res.detail || '');
+    qcNotifyOnce('fail', '签到未完成', res.reason || '', res.detail || '');
   }
 }
 
@@ -385,7 +423,7 @@ async function maintain() {
     return $done();
   } catch (e) {
     if (IS_MAINTAIN) {
-      notifyOnce('err', '脚本异常', String(e && e.message ? e.message : e), '');
+      qcNotifyOnce('err', '脚本异常', String(e && e.message ? e.message : e), '');
       await flushBark();
     }
     return (IS_REQUEST || IS_RESPONSE) ? $done({}) : $done();
