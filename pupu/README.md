@@ -20,8 +20,9 @@
 模块名称自带版本号，例如 **朴朴社群自动签到 v5.11**。
 装的哪一版，在 Surge「模块」列表里一眼可见，不必翻日志。
 
-> 发布约定：改脚本时同步更新三处 —— `scripts/pupu_signin.js` 的 `VER`、
-> `surge/pupu_signin.sgmodule` 的 `#!name`、本文件「当前版本」；CI 的 `test_versions.py` 会检查一致。
+> 发布约定：改脚本时同步更新三处 —— `src/pupu_signin.js` 的 `VER`、
+> `surge/pupu_signin.sgmodule` 的 `#!name`、本文件「当前版本」；然后执行 `python3 tools/build.py`
+> 重新生成 `scripts/pupu_signin.js`（共用 `shared/surge_core.js`，CI 会校验产物一致）；CI 的 `test_versions.py` 会检查版本一致。
 
 当前版本：**v5.11**
 
