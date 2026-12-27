@@ -14,6 +14,7 @@ import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "mac"))  # watchdog 依赖 mac/wechat_common.py（日志截断）
 
 
 def load_watchdog():
@@ -141,6 +142,33 @@ class JsonModeTest(unittest.TestCase):
         self.assertEqual(parsed["missing"], ["朴朴"])
         self.assertEqual(pushed, [], "--json 模式不推 Bark")
         self.assertIn("collect note", err.getvalue())  # 日志改走 stderr
+
+
+class LogRotationTest(unittest.TestCase):
+    """MC-11：watchdog 日志入口经 wechat_common.append_log 截断，不再无限增长。"""
+
+    def test_log_file_is_truncated_when_exceeding_limit(self):
+        saved = (wd.LOG_FILE, wd.DRY_RUN_MODE, wd.JSON_MODE, os.environ.get("CHECKIN_LOG_MAX_BYTES"))
+        with tempfile.TemporaryDirectory() as d:
+            wd.LOG_FILE = os.path.join(d, "logs", "watchdog.log")
+            wd.DRY_RUN_MODE = False
+            wd.JSON_MODE = True  # 日志改走 stderr，避免污染测试输出
+            os.environ["CHECKIN_LOG_MAX_BYTES"] = "200"
+            try:
+                with contextlib.redirect_stderr(io.StringIO()):
+                    for i in range(40):
+                        wd.log("line-%02d-xxxxxxxxxxxxxxxx" % i)
+                with open(wd.LOG_FILE, encoding="utf-8") as f:
+                    text = f.read()
+            finally:
+                wd.LOG_FILE, wd.DRY_RUN_MODE, wd.JSON_MODE, old = saved
+                if old is None:
+                    os.environ.pop("CHECKIN_LOG_MAX_BYTES", None)
+                else:
+                    os.environ["CHECKIN_LOG_MAX_BYTES"] = old
+        self.assertLessEqual(len(text.encode("utf-8")), 200, "截断后日志不超过上限")
+        self.assertIn("line-39-", text)
+        self.assertNotIn("line-00-", text)
 
 
 if __name__ == "__main__":

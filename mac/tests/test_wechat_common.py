@@ -398,6 +398,89 @@ class AcquireLockTest(unittest.TestCase):
                     os.environ["CHECKIN_LOCK_DIR"] = old
 
 
+class AppendLogTest(unittest.TestCase):
+    """MC-11：统一日志入口 append_log —— 超过上限截断为最近若干行，目录自动创建，异常静默。"""
+
+    def test_appends_lines_and_creates_missing_directory(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "a", "b", "run.log")
+            self.assertTrue(wc.append_log(path, "one"))
+            self.assertTrue(wc.append_log(path, "two"))
+            with open(path, encoding="utf-8") as f:
+                self.assertEqual(f.read(), "one\ntwo\n")
+
+    def test_truncates_to_recent_lines_when_exceeding_max_bytes(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "run.log")
+            for i in range(20):
+                self.assertTrue(wc.append_log(path, "line-%02d" % i, max_bytes=40, keep_lines=3))
+            with open(path, encoding="utf-8") as f:
+                lines = f.read().splitlines()
+            self.assertEqual(lines, ["line-16", "line-17", "line-18", "line-19"],
+                             "保留最近 4 行（keep_lines 加本次新行），最旧的行被丢弃")
+            self.assertLessEqual(os.path.getsize(path), 40, "截断后不超过 max_bytes")
+
+    def test_env_override_and_disable(self):
+        old = os.environ.get("CHECKIN_LOG_MAX_BYTES")
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "env.log")
+            try:
+                os.environ["CHECKIN_LOG_MAX_BYTES"] = "40"
+                for i in range(12):
+                    wc.append_log(path, "01234567")  # 9 bytes/line
+                self.assertLessEqual(os.path.getsize(path), 40, "环境变量覆盖上限并触发截断")
+                with open(path, encoding="utf-8") as f:
+                    before = len(f.read().splitlines())
+                # <=0 关闭截断
+                os.environ["CHECKIN_LOG_MAX_BYTES"] = "0"
+                for i in range(10):
+                    wc.append_log(path, "no-truncation-line")
+                with open(path, encoding="utf-8") as f:
+                    self.assertEqual(len(f.read().splitlines()), before + 10, "关闭截断后继续追加")
+            finally:
+                if old is None:
+                    os.environ.pop("CHECKIN_LOG_MAX_BYTES", None)
+                else:
+                    os.environ["CHECKIN_LOG_MAX_BYTES"] = old
+
+    def test_bad_path_returns_false_without_raising(self):
+        with tempfile.TemporaryDirectory() as d:
+            blocker = os.path.join(d, "not-a-dir")
+            with open(blocker, "w", encoding="utf-8") as f:
+                f.write("x")
+            self.assertFalse(wc.append_log(os.path.join(blocker, "run.log"), "line"))
+
+
+class LogRotationEntryTest(unittest.TestCase):
+    """pupu_auto.log / xmh_auto.log 走共享 append_log，同样受上限约束。"""
+
+    def test_pupu_and_xmh_log_rotate_via_shared_helper(self):
+        old = os.environ.get("CHECKIN_LOG_MAX_BYTES")
+        os.environ["CHECKIN_LOG_MAX_BYTES"] = "160"
+        try:
+            for rel, name in (("mac/pupu_auto.py", "pupu_log_test"), ("mac/xmh_auto.py", "xmh_log_test")):
+                mod = load(rel, name)
+                with tempfile.TemporaryDirectory() as d:
+                    saved_log = mod.LOG
+                    mod.LOG = os.path.join(d, "sub", "run.log")
+                    try:
+                        for i in range(12):
+                            mod.log("entry-%02d-payload-xxxxxxxx" % i)
+                        with open(mod.LOG, encoding="utf-8") as f:
+                            text = f.read()
+                    finally:
+                        mod.LOG = saved_log
+                self.assertIn("entry-11-payload", text, rel)
+                self.assertNotIn("entry-00-payload", text, rel)
+                self.assertLessEqual(len(text.encode("utf-8")), 160, rel)
+                self.assertRegex(text, r"(?m)^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} entry-", rel)
+        finally:
+            if old is None:
+                os.environ.pop("CHECKIN_LOG_MAX_BYTES", None)
+            else:
+                os.environ["CHECKIN_LOG_MAX_BYTES"] = old
+
+
 class XmhRefreshTest(unittest.TestCase):
     def test_missing_token_needs_refresh(self):
         with tempfile.TemporaryDirectory() as d:

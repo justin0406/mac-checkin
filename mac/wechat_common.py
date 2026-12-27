@@ -46,6 +46,10 @@ COMMON_FIRST_INDEX = 4
 # 下面是 PIL 截图判断用的窗口本地坐标，不能再用屏幕绝对坐标。
 MINI_ROW_LOCAL = (100, 266)
 
+# 日志截断（MC-11）：单个日志文件上限 1 MB，超过后保留最近 500 行；CHECKIN_LOG_MAX_BYTES 可覆盖（<=0 关闭）。
+LOG_MAX_BYTES = 1024 * 1024
+LOG_KEEP_LINES = 500
+
 
 def run(args, timeout=15):
     try:
@@ -204,6 +208,64 @@ def release_lock(fd):
         os.close(fd)
     except OSError:
         pass
+
+
+def _log_max_bytes():
+    raw = os.environ.get("CHECKIN_LOG_MAX_BYTES")
+    if not raw:
+        return LOG_MAX_BYTES
+    try:
+        return int(raw)
+    except ValueError:
+        return LOG_MAX_BYTES
+
+
+def _truncate_log(path, keep_lines, budget):
+    """把日志重写为最近 keep_lines 行，且字节数不超过 budget（至少保留 1 行）。"""
+    with open(path, encoding="utf-8", errors="replace") as f:
+        lines = f.readlines()
+    kept = lines[-keep_lines:] if keep_lines > 0 else lines
+    total = sum(len(x.encode("utf-8")) for x in kept)
+    while len(kept) > 1 and total > budget:
+        total -= len(kept.pop(0).encode("utf-8"))
+    tmp = "%s.tmp.%d" % (path, os.getpid())
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.writelines(kept)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+
+
+def append_log(path, line, max_bytes=None, keep_lines=None):
+    """统一日志入口（MC-11）：追加一行；文件超过上限时先截断为最近 keep_lines 行再写入。
+    仅用标准库、不引入 logging 框架；目录不存在时自动创建；任何异常静默返回 False
+    （日志失败不能拖垮签到任务）。max_bytes=None 取 CHECKIN_LOG_MAX_BYTES（默认 1 MB，
+    <=0 关闭截断）；keep_lines 默认 500。返回是否写入成功。"""
+    limit = _log_max_bytes() if max_bytes is None else max_bytes
+    keep = LOG_KEEP_LINES if keep_lines is None else keep_lines
+    try:
+        directory = os.path.dirname(path)
+        if directory:
+            os.makedirs(directory, exist_ok=True)
+        text = line + "\n"
+        if limit > 0:
+            try:
+                size = os.path.getsize(path)
+            except OSError:
+                size = 0
+            new_len = len(text.encode("utf-8"))
+            if size + new_len > limit:
+                _truncate_log(path, keep, limit - new_len)
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(text)
+        return True
+    except Exception:
+        return False
 
 
 def wait_for_window(window_name, timeout=12.0, min_width=0, step=0.25):

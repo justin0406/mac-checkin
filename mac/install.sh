@@ -97,8 +97,8 @@ if [ "$UNINSTALL" = "1" ]; then
     remove_agent "com.justin.checkin-watchdog"
     rm -f "$INSTALL_DIR/watchdog.py"
   fi
-  if [ "$want_pupu" = "1" ] || [ "$want_xmh" = "1" ]; then
-    if [ ! -e "$INSTALL_DIR/pupu_auto.py" ] && [ ! -e "$INSTALL_DIR/xmh_auto.py" ]; then
+  if [ "$want_pupu" = "1" ] || [ "$want_xmh" = "1" ] || [ "$want_watchdog" = "1" ]; then
+    if [ ! -e "$INSTALL_DIR/pupu_auto.py" ] && [ ! -e "$INSTALL_DIR/xmh_auto.py" ] && [ ! -e "$INSTALL_DIR/watchdog.py" ]; then
       rm -f "$INSTALL_DIR/wechat_common.py"
     fi
   fi
@@ -232,7 +232,8 @@ EOF
   reload_launch_agent "$label" "$plist"
 }
 
-if [ "$want_pupu" = "1" ] || [ "$want_xmh" = "1" ]; then
+# wechat_common.py 提供统一日志截断入口 append_log，watchdog 也依赖它
+if [ "$want_pupu" = "1" ] || [ "$want_xmh" = "1" ] || [ "$want_watchdog" = "1" ]; then
   cp "$MAC_DIR/wechat_common.py" "$INSTALL_DIR/wechat_common.py"
   chmod 644 "$INSTALL_DIR/wechat_common.py"
 fi
