@@ -30,12 +30,39 @@ function makeServer(opts) {
   opts = opts || {};
   const tasks = opts.tasks || [];
   const clocks = [];
+  const clockUrls = [];
   const rewards = [];
   return {
-    tasks, clocks, rewards,
+    tasks, clocks, clockUrls, rewards, groups: opts.groups || null,
     handler(method, url) {
+      if (method === 'POST' && /\/marketing\/scenes\/v6\/layout$/.test(url)) {
+        if (opts.layoutErr) return { err: opts.layoutErr };
+        const ids = opts.layoutGids || [];
+        const routes = ids.map((g) => 'https://ma.pupumall.com/task/list?id=' + g + '&url_params=inner_linked_type%3D10%26page_template_type%3D0');
+        return { body: JSON.stringify({
+          errcode: 0,
+          data: { containers: [{ components: [{ component_name: 'image_group', data_provider: { content: routes.map((u) => ({ url: u })) } }] }] },
+        }) };
+      }
       if (opts.getErr) return { err: opts.getErr };
       if (method === 'GET' && url.indexOf('/task_groups/') >= 0) {
+        const gm = /\/task_groups\/([^/?]+)/.exec(url);
+        const reqGid = gm ? gm[1] : '';
+        const gmap = this.groups || opts.groups;
+        if (gmap && Object.prototype.hasOwnProperty.call(gmap, reqGid)) {
+          const cfg = gmap[reqGid];
+          const ec = cfg.errcode !== undefined ? cfg.errcode : 0;
+          return { body: JSON.stringify({
+            errcode: ec,
+            errmsg: cfg.errmsg || '',
+            data: ec ? undefined : {
+              task_group_name: cfg.groupName || '测试组',
+              task_rule_type: cfg.rule !== undefined ? cfg.rule : 20,
+              end_time: cfg.endTime !== undefined ? cfg.endTime : Date.now() + 3600000,
+              tasks: cfg.tasks || [],
+            },
+          }) };
+        }
         return { body: JSON.stringify({
           errcode: opts.groupErrcode || 0,
           errmsg: opts.groupErrmsg || '',
@@ -47,14 +74,18 @@ function makeServer(opts) {
           },
         }) };
       }
-      const m = /\/task\/[0-9a-f-]+\/([^/]+)\/(clock|cumulative_clock)$/.exec(url);
+      const m = /\/task\/([0-9a-f-]+)\/([^/]+)\/(clock|cumulative_clock)$/.exec(url);
       if (method === 'POST' && m) {
-        const id = m[1];
+        const urlGid = m[1], id = m[2];
         clocks.push(id);
+        clockUrls.push(url);
         if (opts.clockErrcode !== undefined) {
           return { body: JSON.stringify({ errcode: opts.clockErrcode, errmsg: opts.clockErrmsg || '', data: {} }) };
         }
-        const t = tasks.find((x) => x.task_id === id);
+        const gmap = this.groups || opts.groups;
+        const cfg = gmap ? gmap[urlGid] : null;
+        const list = (cfg && cfg.tasks) ? cfg.tasks : tasks;
+        const t = list.find((x) => x.task_id === id);
         if (t) {
           t.check_in_lock = true;
           if (opts.clockStatus !== undefined) t.task_status = opts.clockStatus;
@@ -333,6 +364,119 @@ const day = today();
   check('自托管地址拼 /push 且使用 argument 的 key',
     bark13c.length === 1 && JSON.parse(bark13c[0].body).device_key === 'newkey', e13c.requests);
   check('Bark 失败仍完成打卡且写完成标记前的通知正常', s13c.clocks.includes('t1') && e13c.notifications.length === 1, { clocks: s13c.clocks, notifications: e13c.notifications });
+
+  // 14 周轮换自动获取新 gid（v5.12）
+  const GID_NEW = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+  const GID_OTH = '12121212-3434-4565-8787-909090909090';
+
+  console.log('\n[14a] 旧组已结束 + 场景 layout 发现新组 → 自动换 gid 并用新组打卡');
+  const s14a = makeServer({
+    layoutGids: [GID_NEW],
+    groups: {
+      [GID]: { groupName: '社群打卡领福利-1221-1227', rule: 20, endTime: Date.now() - 3600000, tasks: [T('old1', 0, false)] },
+      [GID_NEW]: { groupName: '社群打卡领福利-1228-0103', rule: 20, tasks: [T('new1', 0, false)] },
+    },
+  });
+  const e14a = makeEnv({ store: seededStore(), server: s14a });
+  await run(e14a, '换组r1');
+  check('pp_pupu_gid 切换为新组', e14a.store.pp_pupu_gid === GID_NEW, e14a.store.pp_pupu_gid);
+  check('打卡打到新组 cumulative_clock（未打旧组）',
+    s14a.clockUrls.some((u) => u.indexOf('/task/' + GID_NEW + '/new1/cumulative_clock') >= 0) &&
+    s14a.clockUrls.every((u) => u.indexOf(GID) < 0), s14a.clockUrls);
+  check('换组日志记录 gid rotated', e14a.logs.join('\n').indexOf('gid rotated:') >= 0, e14a.logs.slice(-8));
+  check('新组打卡成功通知发出', e14a.notifications.some((n) => /打卡成功/.test(n.t)), e14a.notifications);
+  const e14a2 = makeEnv({ store: cloneStore(e14a.store), server: s14a });
+  await run(e14a2, '换组r2');
+  check('下一轮服务端确认写当日 KD', e14a2.store.pp_done === day, e14a2.store.pp_done);
+
+  console.log('\n[14b] 当前组仍有效时，即便候选池已有新候选也不切换、不拉 layout');
+  const s14b = makeServer({
+    layoutGids: [GID_NEW],
+    groups: {
+      [GID]: { groupName: '社群打卡领福利-1221-1227', rule: 20, tasks: [T('old1', 0, false)] },
+      [GID_NEW]: { groupName: '社群打卡领福利-1228-0103', rule: 20, tasks: [T('new1', 0, false)] },
+    },
+  });
+  const e14b = makeEnv({
+    store: seededStore({ pp_gid_pool: JSON.stringify([{ g: GID_NEW, ts: Date.now(), fail: 0 }]) }),
+    server: s14b,
+  });
+  await run(e14b, '有效不切换');
+  check('当前有效 gid 保持不变', e14b.store.pp_pupu_gid === GID, e14b.store.pp_pupu_gid);
+  check('未拉 layout 也未探测候选新组', e14b.requests.every((r) => r.url.indexOf('/v6/layout') < 0 && r.url.indexOf(GID_NEW) < 0), e14b.requests.map((r) => r.url));
+
+  console.log('\n[14c] 换周空窗期：新候选 302 未开场 → 不覆盖当前 gid、不写 KD、零通知、冷却 30 分钟');
+  const s14c = makeServer({
+    layoutGids: [GID_NEW],
+    groups: {
+      [GID]: { groupName: '社群打卡领福利-1221-1227', rule: 20, endTime: Date.now() - 3600000, tasks: [T('old1', 30, true)] },
+      [GID_NEW]: { errcode: 302, errmsg: '暂无活动，去逛逛别的吧~' },
+    },
+  });
+  const e14c1 = makeEnv({ store: seededStore(), server: s14c });
+  await run(e14c1, '空窗r1');
+  check('302 候选不写入当前 gid', e14c1.store.pp_pupu_gid === GID, e14c1.store.pp_pupu_gid);
+  check('空窗期不写 KD、不发任何通知（含 Bark）', !e14c1.store.pp_done && e14c1.notifications.length === 0 && e14c1.requests.every((r) => r.url.indexOf('/push') < 0), { store: e14c1.store, notif: e14c1.notifications });
+  const e14c2 = makeEnv({ store: cloneStore(e14c1.store), server: s14c });
+  await run(e14c2, '空窗r2冷却中');
+  check('冷却期内不重复 GET 未生效候选', e14c2.requests.every((r) => r.url.indexOf(GID_NEW) < 0), e14c2.requests.map((r) => r.url));
+  // 新组开场 + 冷却已过 → 自动发现并切换打卡
+  s14c.groups[GID_NEW] = { groupName: '社群打卡领福利-1228-0103', rule: 20, tasks: [T('new1', 0, false)] };
+  const st14c3 = cloneStore(e14c2.store);
+  const pool14c3 = JSON.parse(st14c3.pp_gid_pool).map((it) => Object.assign({}, it, { fail: it.g === GID_NEW ? Date.now() - 31 * 60000 : it.fail }));
+  st14c3.pp_gid_pool = JSON.stringify(pool14c3);
+  const e14c3 = makeEnv({ store: st14c3, server: s14c });
+  await run(e14c3, '冷却后新组已开场');
+  check('新组开场且冷却结束后自动切换并打卡', e14c3.store.pp_pupu_gid === GID_NEW && s14c.clockUrls.some((u) => u.indexOf(GID_NEW) >= 0), { gid: e14c3.store.pp_pupu_gid, urls: s14c.clockUrls });
+
+  console.log('\n[14d] 本地缺 gid（空）时直接自动从 layout 发现并写入');
+  const s14d = makeServer({
+    layoutGids: [GID_NEW],
+    groups: { [GID_NEW]: { groupName: '社群打卡领福利-1228-0103', rule: 20, tasks: [T('new1', 0, false)] } },
+  });
+  const e14d = makeEnv({ store: seededStore({ pp_pupu_gid: '' }), server: s14d });
+  await run(e14d, '缺gid自发现');
+  check('无历史 gid 也能自动发现写入并完成打卡', e14d.store.pp_pupu_gid === GID_NEW && s14d.clocks.includes('new1'), { gid: e14d.store.pp_pupu_gid, clocks: s14d.clocks });
+
+  console.log('\n[14e] 非打卡组（名称不含打卡且 rule≠20）不会被误切换');
+  const s14e = makeServer({
+    layoutGids: [GID_OTH],
+    groups: {
+      [GID]: { groupName: '社群打卡领福利-1221-1227', rule: 20, endTime: Date.now() - 3600000, tasks: [] },
+      [GID_OTH]: { groupName: '浏览商品领红包', rule: 10, tasks: [T('oth1', 0, false)] },
+    },
+  });
+  const e14e = makeEnv({ store: seededStore(), server: s14e });
+  await run(e14e, '防误选');
+  check('非打卡候选被拒且不打卡', e14e.store.pp_pupu_gid === GID && s14e.clocks.length === 0, { gid: e14e.store.pp_pupu_gid, clocks: s14e.clocks });
+
+  console.log('\n[14f] 拦截模式：心跳键刷新；POST task/{gid}/ URL 入候选池但不直接覆盖当前 gid');
+  const e14f = makeEnv({
+    store: seededStore(),
+    request: {
+      method: 'POST',
+      url: 'https://j1.pupuapi.com/client/game/task_system/user_tasks/task/' + GID_NEW + '/taskid01/cumulative_clock',
+      headers: { Authorization: 'Bearer AAA.BBB.TOK', 'pp_storeid': 'S9' },
+    },
+  });
+  await run(e14f, '拦截入池');
+  const pool14f = JSON.parse(e14f.store.pp_gid_pool || '[]');
+  check('POST URL 首段 gid 入候选池且未混入 task_id', pool14f.some((x) => x.g === GID_NEW) && pool14f.every((x) => x.g !== 'taskid01'), pool14f);
+  check('POST URL 不直接覆盖当前 gid', e14f.store.pp_pupu_gid === GID, e14f.store.pp_pupu_gid);
+  check('心跳键 pp_last_seen 已写入且零网络请求', Number(e14f.store.pp_last_seen) > 0 && e14f.requests.length === 0, e14f.store.pp_last_seen);
+
+  console.log('\n[14g] 当前组返回 301（活动组不可用）也触发自动换组');
+  const s14g = makeServer({
+    layoutGids: [GID_NEW],
+    groups: {
+      [GID]: { errcode: 301, errmsg: '活动组不存在' },
+      [GID_NEW]: { groupName: '社群打卡领福利-1228-0103', rule: 20, tasks: [T('new1', 0, false)] },
+    },
+  });
+  const e14g = makeEnv({ store: seededStore(), server: s14g });
+  await run(e14g, '301换组');
+  check('301 后切换 pp_pupu_gid 到新组', e14g.store.pp_pupu_gid === GID_NEW, e14g.store.pp_pupu_gid);
+  check('301 换组后成功打卡新任务且不对旧组打卡', s14g.clocks.includes('new1') && !s14g.clocks.includes('old1'), s14g.clocks);
 
   const failed = results.filter((r) => !r.ok);
   console.log('\n' + (failed.length ? '❌ ' + failed.length + '/' + results.length + ' FAILED' : '✅ ' + results.length + '/' + results.length + ' passed'));

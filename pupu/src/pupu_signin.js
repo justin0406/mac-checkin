@@ -28,13 +28,22 @@
  *   - Authorization 是服务端签发的 ES256 JWT，exp 显示寿命约 2 小时（非 cookie、非一天）
  *   - 客户端无法续期，只有小程序运行时会重新登录换新 token
  *   - 所以：只要打开朴朴小程序（任意页面即可，不必进签到页），脚本抓到新 token 立刻打卡
- *   - cron 兜底仅在 token 仍有效时起作用，过期时只发一条提示
+ *   - cron 兜底仅在 token 仍有效时起作用，过期时静默跳过
+ *
+ * 周轮换自动获取新 gid（v5.12）：
+ *   - 候选池（pp_gid_pool）与当前生效 gid（pp_pupu_gid）分离，新候选未经服务端验证不顶掉当前有效组
+ *   - 候选来源：URL 中 task_groups/<uuid>、/user_tasks/task/<gid>/，以及常驻「社群专属」场景 layout 里的 task/list?id=<uuid>
+ *   - 当前组结束（end_time 过期）或返回 301/302/303/304 时，cron 自动拉场景 layout 并逐个验证候选，
+ *     确认 errcode=0、未过期且属打卡组后写入 pp_pupu_gid 并立即用新组打卡（换组重试只做一次，不循环）
+ *   - 换周空窗期新组尚未开场（302 暂无活动）时静默等待下轮 cron，失败候选冷却 30 分钟再验，不刷屏；
+ *     整天未打成由每日 23:00 watchdog 统一巡检推送
+ *   - 场景 ID 默认内置，可用模块 argument 的 scene=<uuid> 或持久化键 pp_scene_id 覆盖
  *
  * 配置（Surge）：
  *
  *   [Script]
  *   pupu_signin = type=http-request, pattern=^https://j1\.pupuapi\.com/client/game/task_system/, requires-body=false, script-path=pupu_signin.js
- *   pupu_signin_cron = type=cron, cronexp="0,10,20,30,40,50 * * * *", script-path=pupu_signin.js
+ *   pupu_signin_cron = type=cron, cronexp="0,10,20,30,40,50 * * * *", timeout=45, script-path=pupu_signin.js
  *   [MITM]
  *   hostname = %APPEND% j1.pupuapi.com
  *
@@ -55,16 +64,19 @@
  *   注意：拦截阶段的「凭据已获取」通知为保证零阻塞只发本地通知；其余 cron 结果通知会同步推 Bark。
  */
 
-const VER = "5.11";
+const VER = "5.12";
 const API = "https://j1.pupuapi.com";
 const TK = "pp_pupu_token";     // Authorization: Bearer ...
-const GK = "pp_pupu_gid";       // 活动 task_group_id
+const GK = "pp_pupu_gid";       // 当前生效的活动 task_group_id（只写服务端验证可用的组或 URL 直抓组）
 const HK = "pp_pupu_ctx";       // JSON: {storeid, cityzip, placeid, suid, userid, version, ua}
 const KD = "pp_done";           // 值 = 完成日期（本地日期串）——仅当服务端确认全部任务今日已完成时才写入
 const KT = "pp_done_tasks";     // 值 = "日期|taskId1,taskId2"（今日已通知完成的任务，通知去重用）
 const KW = "pp_warn";           // 值 = 已提醒日期（登录态类，每天一条）
 const KC = "pp_cred";           // 值 = 已通知日期（抓到新凭据，每天一条）
 const KF = "pp_fail";           // 值 = 已通知日期（打卡失败，每天一条）
+const KP = "pp_gid_pool";       // 候选 task_group_id 池（JSON 数组 [{g, ts, fail}]，最多 12 个）
+const KSC = "pp_scene_id";      // 可选：覆盖「社群专属」常驻场景 ID（默认下方 DEFAULT_SCENE）
+const KSEEN = "pp_last_seen";   // 最近一次抓到客户端 task_system 请求的秒级时间戳（供 mac 自动化判断心跳）
 const KEY_BARK = "bark_url";    // Bark 推送地址（共享配置键，青瓷脚本同用；不写入/清理）
 const UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 27_0_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 MicroMessenger/8.0.79(0x18004f26) NetType/WIFI Language/zh_CN miniProgram/wxAPPID_PLACEHOLDER";
 const ARG = (typeof $argument !== "undefined" && $argument) ? String($argument) : "";
@@ -75,6 +87,7 @@ const BARK_TITLE_PREFIX = "朴朴签到 · ";
 const BARK_GROUP = "朴朴签到";
 const NOTIFY_TITLE_PREFIX = "";
 const NOTIFY_SUBTITLE_DEFAULT = "朴朴签到";
+const DEFAULT_SCENE = "0199efbf-23bc-7480-b41f-65709cf61ae6"; // 社群专属福利·天天领常驻场景（2025-10 建，跨周复用）
 
 // 朴朴日期口径：不补零（如 2026-1-5），与脚本 today() 契约一致（test_contracts.py 锁定）。
 function today() { const d = new Date(); return d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate(); }
@@ -210,6 +223,139 @@ function fail(msg) {
   notify("打卡失败", "", msg);
 }
 
+// ---------------- 周轮换自动换 gid（v5.12） ----------------
+// 1. 候选池（pp_gid_pool）与当前生效 pp_pupu_gid 分离：URL 抓到的新候选先入池，不贸然顶掉仍在正常工作的当前组。
+// 2. 仅当当前组不可用（301/302/303/304 或 end_time 已过）或缺失 gid 时触发轮换：
+//    用有效 token 直拉常驻场景 layout（POST scenes/v6/layout）提取新投放的 task/list?id=<uuid> 并入候选池，
+//    再按「最近发现优先 + 失败冷却 30 分钟（新入池 fail=0 天然立即验）」挑最多 4 个候选调详情验证；
+//    只有服务端确认 errcode=0、未过期且属打卡组（名称含「打卡」或 task_rule_type===20）才写回 pp_pupu_gid。
+// 3. 换周空窗期候选均未开场时完全静默（只写日志，不发通知/Bark、不写 pp_done），下轮 cron 再试；
+//    若整天最终未打成，由每日 23:00 watchdog 巡检统一推送，不重复打扰。
+const GPOOL_MAX = 12;
+const GCOOLDOWN_MS = 30 * 60 * 1000;
+const MAX_PROBES = 4;
+
+function isUuid(s) {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(s || ""));
+}
+function readPool() {
+  const p = parse(read(KP) || "[]");
+  return Array.isArray(p) ? p : [];
+}
+function savePool(list) {
+  const out = [], seen = {};
+  for (let i = 0; i < (list || []).length; i++) {
+    const it = list[i];
+    if (!it || !isUuid(it.g) || seen[it.g]) continue;
+    seen[it.g] = true;
+    out.push(it);
+    if (out.length >= GPOOL_MAX) break;
+  }
+  write(KP, JSON.stringify(out));
+  return out;
+}
+function addCandidates(gids) {
+  const list = readPool();
+  const now = Date.now();
+  for (let i = 0; i < (gids || []).length; i++) {
+    const g = String(gids[i] || "");
+    if (!isUuid(g)) continue;
+    let hit = null;
+    for (let j = 0; j < list.length; j++) {
+      if (list[j] && list[j].g === g) { hit = list[j]; break; }
+    }
+    if (hit) { hit.ts = now; }
+    else { list.push({ g: g, ts: now, fail: 0 }); }
+  }
+  list.sort(function (a, b) { return (b.ts || 0) - (a.ts || 0); });
+  return savePool(list);
+}
+function markCandidateFail(gid) {
+  const list = readPool();
+  for (let i = 0; i < list.length; i++) {
+    if (list[i] && list[i].g === gid) { list[i].fail = Date.now(); break; }
+  }
+  savePool(list);
+}
+// end_time 可能是秒级或毫秒级时间戳：归一化后再比较；解析不了就当未结束（避免误判跳过当天）
+function isExpiredGroup(d) {
+  const end = Number(d && d.end_time);
+  return Number.isFinite(end) && end > 0 && Date.now() > (end < 1e12 ? end * 1000 : end);
+}
+function isCheckinGroup(d) {
+  if (!d) return false;
+  const name = String(d.task_group_name || "");
+  return name.indexOf("打卡") >= 0 || d.task_rule_type === 20;
+}
+function sceneId() {
+  const m = /(?:^|[&?])scene=([0-9a-f-]{36})/i.exec(ARG);
+  return (m && m[1]) || read(KSC) || DEFAULT_SCENE;
+}
+// 从场景 layout JSON 提取候选 gid：task/list 链接 query 的 id（支持 URL 编码包裹）+ 显式 task_group_id/taskGroupId 字段
+function extractLayoutGids(j) {
+  const s = JSON.stringify(j || {});
+  const out = [];
+  function push(g) { if (isUuid(g) && out.indexOf(g) < 0) out.push(g); }
+  const reUrl = /task\/list\?[^"'\s\\]+/g;
+  let m;
+  while ((m = reUrl.exec(s))) {
+    const q = m[0].match(/[?&]id=([0-9a-f-]{36})/i);
+    if (q) push(q[1]);
+  }
+  const reField = /"task_?group_?id"\s*:\s*"([0-9a-f-]{36})"/gi;
+  while ((m = reField.exec(s))) push(m[1]);
+  return out;
+}
+async function fetchSceneCandidates(H) {
+  const hh = {};
+  for (const k in H) hh[k] = H[k];
+  hh["content-type"] = "application/json";
+  const r = await request("POST", API + "/client/marketing/scenes/v6/layout", hh, JSON.stringify({ scene_id: sceneId() }));
+  if (r.err) { log("scene layout err: " + r.err); return []; }
+  const j = parse(r.body);
+  if (!j || j.errcode !== 0) { log("scene layout errcode=" + (j && j.errcode)); return []; }
+  const gids = extractLayoutGids(j);
+  log("scene layout found " + gids.length + " task/list candidate(s)");
+  return gids;
+}
+
+async function rotateGid(H, failedGid) {
+  if (isUuid(failedGid)) addCandidates([failedGid]);
+  const layoutGids = await fetchSceneCandidates(H);
+  if (layoutGids.length) addCandidates(layoutGids);
+  const pool = readPool();
+  const now = Date.now();
+  const toTry = [];
+  for (let i = 0; i < pool.length; i++) {
+    const it = pool[i];
+    if (!it || it.g === failedGid) continue;
+    if (it.fail && now - it.fail < GCOOLDOWN_MS) continue;
+    toTry.push(it.g);
+    if (toTry.length >= MAX_PROBES) break;
+  }
+  if (!toTry.length) {
+    log("gid rotate: no candidate outside cooldown (pool=" + pool.length + ")");
+    return { err: "no_candidate", gid: null, j: null };
+  }
+  for (let i = 0; i < toTry.length; i++) {
+    const cand = toTry[i];
+    const r = await request("GET", API + "/client/game/task_system/user_tasks/task_groups/" + cand, H, null);
+    if (!r.err) {
+      const j = parse(r.body);
+      if (j && j.errcode === 0 && j.data && !isExpiredGroup(j.data) && isCheckinGroup(j.data)) {
+        write(GK, cand);
+        log("gid rotated: " + (failedGid || "(none)") + " -> " + cand + " group=" + j.data.task_group_name);
+        return { err: null, gid: cand, j: j };
+      }
+      log("candidate not ready (" + cand.substring(0, 8) + "…): errcode=" + (j && j.errcode));
+      markCandidateFail(cand);
+    } else {
+      log("probe net err (" + cand.substring(0, 8) + "…), try next");
+    }
+  }
+  return { err: "not_active", gid: null, j: null };
+}
+
 async function signin() {
   let token = read(TK);
   let gid = read(GK);
@@ -218,7 +364,7 @@ async function signin() {
   log("signin token=" + (token ? "ok(len=" + String(token).length + ")" : "MISSING") +
       " gid=" + (gid ? "ok" : "MISSING") + " ctx[" + ctxBrief(ctx) + "]");
 
-  if (!token || !gid) {
+  if (!token) {
     remind("请打开一次朴朴小程序签到页以获取登录态");
     return;
   }
@@ -240,13 +386,47 @@ async function signin() {
   }
 
   let H = buildHeaders(ctx, token);
+  if (!gid) {
+    log("gid missing, try auto discover");
+    const r0 = await rotateGid(H, "");
+    if (!r0.err && r0.gid && r0.j) {
+      await handleGroupData(H, r0.gid, r0.j, false);
+    } else {
+      log("gid auto discover unresolved (silent)");
+      remind("请打开一次朴朴小程序签到页以获取登录态");
+    }
+    return;
+  }
+  await runGroup(H, gid, true);
+}
 
-  let g = await request("GET", API + "/client/game/task_system/user_tasks/task_groups/" + gid, H, null);
+async function rotateAndHandle(H, gid, allowRotate, reason) {
+  if (!allowRotate) {
+    log(reason + " (silent)");
+    return;
+  }
+  log(reason + ", rotating gid");
+  const r = await rotateGid(H, gid);
+  if (!r.err && r.gid && r.j) {
+    await handleGroupData(H, r.gid, r.j, false);
+  } else {
+    log("gid rotate unresolved (silent)");
+  }
+}
+
+async function runGroup(H, gid, allowRotate) {
+  const g = await request("GET", API + "/client/game/task_system/user_tasks/task_groups/" + gid, H, null);
   if (g.err) { log("GET failed: " + g.err); fail("网络错误: " + g.err); return; }
+  await handleGroupData(H, gid, parse(g.body), allowRotate);
+}
 
-  let j = parse(g.body);
+async function handleGroupData(H, gid, j, allowRotate) {
   log("GET errcode=" + j.errcode + (j.errcode ? " errmsg=" + j.errmsg : ""));
   if (j.errcode === 403) { remind("登录已过期，打开一次朴朴小程序即可恢复"); return; }
+  if ([301, 302, 303, 304].indexOf(Number(j.errcode)) >= 0) {
+    await rotateAndHandle(H, gid, allowRotate, "group unavailable errcode=" + j.errcode);
+    return;
+  }
   if (j.errcode !== 0) {
     // 400000 多为活动未生效/已结束或缺头，静默等下次
     log("GET errcode=" + j.errcode + " errmsg=" + j.errmsg + " (silent)");
@@ -255,11 +435,9 @@ async function signin() {
 
   let d = j.data || {};
   log("group=" + d.task_group_name + " rule=" + d.task_rule_type + " end=" + d.end_time);
-  // end_time 可能是秒级或毫秒级时间戳：归一化后再比较；解析不了就当未结束，
-  // 交给下面的任务列表判断兜底（秒级误判会导致当天所有打卡静默跳过）
-  let end = Number(d.end_time);
-  if (Number.isFinite(end) && end > 0) {
-    if (Date.now() > (end < 1e12 ? end * 1000 : end)) { log("activity ended"); return; }
+  if (isExpiredGroup(d)) {
+    await rotateAndHandle(H, gid, allowRotate, "activity ended");
+    return;
   }
 
   let all = d.tasks || [];
@@ -361,9 +539,14 @@ async function signin() {
         if (oldTok !== auth) { write(TK, auth); tokChanged = true; }
       }
       saveCtx();
+      // 心跳键：小程序有请求被捕获就刷新（即便复用了缓存 token 字符串不变），供 mac 自动化快速确认
+      write(KSEEN, String(Math.floor(Date.now() / 1000)));
 
       let m = url.match(/task_groups\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i);
-      if (m && !/\/(preview|more_task)/.test(url)) { write(GK, m[1]); log("gid=" + m[1]); }
+      if (m && !/\/(preview|more_task)/.test(url)) { write(GK, m[1]); addCandidates([m[1]]); log("gid=" + m[1]); }
+      // POST 打卡路径 /user_tasks/task/{gid}/{task_id} 首段也是活动 gid（只取首段，不把 task_id 误作 gid），入候选池不直接覆盖当前组
+      let mp = url.match(/\/user_tasks\/task\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\//i);
+      if (mp) addCandidates([mp[1]]);
 
       // 首次抓到新凭据时通知一次（每天一条）：$done 之后脚本随时可能被回收，
       // 依赖 $done 之后才执行的逻辑不可靠，通知必须在放行前发
@@ -382,7 +565,7 @@ async function signin() {
     log("cron fire");
     if (seenToday(KD)) { log("done today"); $done({}); return; }
     await signin();
-    // 兜底：Bark 请求无回调时 flushBark 最多等 9 秒也必须结束（模块/插件 cron 需设置 timeout>=20）
+    // 兜底：Bark 请求无回调时 flushBark 最多等 9 秒也必须结束（模块/插件 cron 建议 timeout>=45 覆盖换组探测）
     await flushBark();
     $done();
 

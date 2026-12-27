@@ -321,6 +321,33 @@ def wait_open_or_token(window_name, token_key, before, timeout=30.0, grace=1.5, 
     return opened, False
 
 
+def wait_open_or_heartbeat(window_name, token_key, before, click_ts, seen_key="pp_last_seen",
+                           timeout=30.0, grace=1.5, step=0.5):
+    """等待小程序打开 / token 刷新 / Surge 抓到本次请求心跳（seen_key >= int(click_ts)-1）。
+    解决已授屏幕录制时小程序窗口 CGWindowName 可能为空（gatherWindows 不补 AX 标题）、
+    以及同日重复打开复用缓存 token 字符串不变的问题：心跳一出现即视为已打开，无需死等 30s。
+    返回 (opened, refreshed)。"""
+    opened_at = None
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        time.sleep(step)
+        now = time.time()
+        if token_sig(token_key) != before:
+            return True, True
+        if seen_key:
+            try:
+                seen_ts = float(store_read(seen_key) or 0)
+            except (TypeError, ValueError):
+                seen_ts = 0.0
+            if seen_ts >= int(click_ts) - 1:
+                return True, False
+        if opened_at is None and any(w.get("name") == window_name for w in windows()):
+            opened_at = now
+        if opened_at is not None and now - opened_at >= grace:
+            return True, False
+    return opened_at is not None, False
+
+
 def new_shot_path(prefix="wechat-auto-"):
     """截图临时路径：默认 mkstemp 生成 0600 文件（用后即删），可被 WECHAT_AUTO_SHOT 覆盖。"""
     override = os.environ.get("WECHAT_AUTO_SHOT")
@@ -497,6 +524,12 @@ def run_miniapp_task(spec):
       cron_name      Surge cron 脚本名
       cron_log_match 只记录输出里包含该子串的行
       find_slot      无参函数 → slot 索引或 None（截图识别，由各脚本提供）
+      find_target    可选，替代 find_slot：无参函数 → (全局坐标 (cx, cy) 或 None, 截图是否可用 shot_ok)；
+                     启用后仅当 3 轮内截图始终不可用（shot_ok 从未为 True）才走 fallback_slot 盲点，
+                     截图正常却找不到目标图标时不盲点，避免误开其它小程序
+      wait_open      可选，替代默认 wait_open_or_token：
+                     fn(title, token_key, before, click_ts, timeout=30.0, grace=1.5) → (opened, refreshed)
+      ax_close_old   可选，True 时开场直接按 AX 标题调用 close（不依赖 windows(brief=True) 的 CGWindowName）
       fallback_slot  截图不可用时的兜底 slot 索引
       no_slot_msg    本轮未识别到 slot 的日志
       fallback_msg   走兜底的日志
@@ -518,11 +551,16 @@ def run_miniapp_task(spec):
         return 2
 
     # 关闭旧的小程序窗口，固定微信主窗口位置与大小
-    for w in windows(brief=True):
-        if w.get("name") == title:
-            helper("close", pid, title)
+    if spec.get("ax_close_old"):
+        rc_c, _, _ = helper("close", pid, title)
+        if rc_c == 0:
             time.sleep(0.8)
-            break
+    else:
+        for w in windows(brief=True):
+            if w.get("name") == title:
+                helper("close", pid, title)
+                time.sleep(0.8)
+                break
     rc, out, err = helper("place", pid, "微信", WX_X, WX_Y, WX_W, WX_H)
     log("place main window: %s %s" % (out, err))
     if rc != 0:
@@ -534,12 +572,26 @@ def run_miniapp_task(spec):
     def navigate():
         navigate_to_mini_panel(log, pid, lambda: mini_row_state(log, spec.get("shot_prefix", "wechat-auto-")))
 
-    def wait_slot(timeout=9.0):
+    find_target = spec.get("find_target")
+    wait_open = spec.get("wait_open")
+    screenshot_usable = False
+
+    def wait_one(timeout=9.0):
+        nonlocal screenshot_usable
+        if find_target is not None:
+            deadline = time.time() + timeout
+            while True:
+                pos, shot_ok = find_target()
+                if shot_ok:
+                    screenshot_usable = True
+                if pos is not None or time.time() >= deadline:
+                    return pos
+                time.sleep(0.8)
         deadline = time.time() + timeout
         while time.time() < deadline:
             idx = spec["find_slot"]()
             if idx is not None:
-                return idx
+                return SLOT_CENTERS[idx], idx
             time.sleep(0.8)
         return None
 
@@ -548,19 +600,27 @@ def run_miniapp_task(spec):
     refreshed = False
     found_any = False
     for attempt in range(3):
-        idx = wait_slot(9.0)
-        if idx is None:
+        found = wait_one(9.0)
+        if found is None:
             log("attempt %d: %s" % (attempt + 1, spec["no_slot_msg"]))
             navigate()
             continue
         found_any = True
-        cx, cy = SLOT_CENTERS[idx]
-        log("click %s slot %d at (%d,%d)" % (label, idx, cx, cy))
+        if find_target is not None:
+            cx, cy = found
+            log("click %s icon at (%d,%d)" % (label, cx, cy))
+        else:
+            (cx, cy), idx = found
+            log("click %s slot %d at (%d,%d)" % (label, idx, cx, cy))
         before = token_sig(token_key)
+        click_ts = time.time()
         helper("click", cx, cy)
         # 等待小程序窗口出现或 token 刷新（最多 30s；重启后首次冷启动可能超过 12s）；
         # 已打开但 token 未变化（同一天内重复打开时缓存登录态），再等 1.5s 即可
-        opened, refreshed = wait_open_or_token(title, token_key, before)
+        if wait_open is not None:
+            opened, refreshed = wait_open(title, token_key, before, click_ts, 30.0, 1.5)
+        else:
+            opened, refreshed = wait_open_or_token(title, token_key, before)
         if refreshed:
             log("token refreshed (md5/mtime changed)")
         if opened or refreshed:
@@ -568,12 +628,17 @@ def run_miniapp_task(spec):
         log("attempt %d did not open %s, retry navigating" % (attempt + 1, label))
         navigate()
 
-    if not opened and not refreshed and not found_any:
+    can_fallback = (not screenshot_usable) if find_target is not None else (not found_any)
+    if not opened and not refreshed and can_fallback:
         # 截图识别不可用时的兜底：点任务固定位置，由调用方决定具体 slot 与说明
         log(spec["fallback_msg"])
         before = token_sig(token_key)
+        click_ts = time.time()
         helper("click", *SLOT_CENTERS[spec["fallback_slot"]])
-        opened, refreshed = wait_open_or_token(title, token_key, before, timeout=10.0, grace=0.0)
+        if wait_open is not None:
+            opened, refreshed = wait_open(title, token_key, before, click_ts, 10.0, 0.0)
+        else:
+            opened, refreshed = wait_open_or_token(title, token_key, before, timeout=10.0, grace=0.0)
 
     if not opened and not refreshed:
         log("FAIL: could not open %s via UI" % title)

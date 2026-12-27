@@ -10,21 +10,23 @@
 |---|---|
 | ✅ 自动抓取 | `Authorization`（JWT）、活动 `task_group_id`、门店位置头、小程序 UA |
 | ✅ 自动打卡 | 每 10 分钟检查一次，token 有效时自动完成并通知 |
-| ✅ 自动适配 | 活动每周轮换，`task_group_id` 从请求中抓取，换周无需改配置 |
+| ✅ 自动适配 | 活动每周轮换：候选池 + 常驻场景布局自动发现新 `task_group_id`，服务端验证可用后自动切换，无需手动进签到页 |
 | ❌ 无法续期 | token 约 2 小时寿命，只能由小程序原生桥刷新，脚本不能自行延长 |
 | ❌ 无法离线 | cron 由客户端触发，Surge 未运行或设备离线时不执行 |
 | ⚠️ 需定期打开小程序 | 一整天不打开小程序当天无法打卡（微信登录态机制决定）。**可按 [`mac/README.md`](../mac/README.md) 配置由 Surge Mac + UI 自动化每天定时打开小程序**（需保持 Mac 微信登录、屏幕解锁） |
 
 ## 版本
 
-模块名称自带版本号，例如 **朴朴社群自动签到 v5.11**。
+模块名称自带版本号，例如 **朴朴社群自动签到 v5.12**。
 装的哪一版，在 Surge「模块」列表里一眼可见，不必翻日志。
 
 > 发布约定：改脚本时同步更新三处 —— `src/pupu_signin.js` 的 `VER`、
 > `surge/pupu_signin.sgmodule` 的 `#!name`、本文件「当前版本」；然后执行 `python3 tools/build.py`
 > 重新生成 `scripts/pupu_signin.js`（共用 `shared/surge_core.js`，CI 会校验产物一致）；CI 的 `test_versions.py` 会检查版本一致。
 
-当前版本：**v5.11**
+当前版本：**v5.12**
+
+> v5.12：周轮换自动获取新 `gid` —— 候选池（`pp_gid_pool`）与当前 `gid` 分离，当前组结束或返回 `301/302/303/304` 时自动拉常驻场景 layout 提取新 `task/list` 活动并验证切换；换周空窗期新组未开场（302）静默等待、失败候选冷却 30 分钟，不刷屏；拦截新增心跳键 `pp_last_seen` 供 macOS 自动化判断；cron `timeout` 调至 `45`。
 
 > v5.11：脚本改用 ES6 声明；macOS 自动化截图只截微信窗口并改用 mkstemp 临时文件；新增三脚本 Bark 解析一致性与版本一致性测试。
 > v5.10：移除 Loon 插件与 iOS 说明，统一为 Surge Mac 环境。
@@ -46,7 +48,7 @@ https://raw.githubusercontent.com/justin0406/mac-checkin/main/pupu/surge/pupu_si
 ```ini
 [Script]
 pupu_signin = type=http-request, pattern=^https?://j1\.pupuapi\.com/client/game/task_system/, requires-body=false, script-path=https://raw.githubusercontent.com/justin0406/mac-checkin/main/pupu/scripts/pupu_signin.js
-pupu_signin_cron = type=cron, cronexp="0,10,20,30,40,50 * * * *", timeout=20, script-path=https://raw.githubusercontent.com/justin0406/mac-checkin/main/pupu/scripts/pupu_signin.js
+pupu_signin_cron = type=cron, cronexp="0,10,20,30,40,50 * * * *", timeout=45, script-path=https://raw.githubusercontent.com/justin0406/mac-checkin/main/pupu/scripts/pupu_signin.js
 
 [MITM]
 hostname = %APPEND% j1.pupuapi.com
@@ -79,7 +81,7 @@ Mac 端说明：
 ### 卸载
 
 删除模块后，以下存储键会残留（客户端无批量删键接口）：
-`pp_pupu_token`、`pp_pupu_gid`、`pp_pupu_ctx`、`pp_done`、`pp_done_tasks`、`pp_warn`、`pp_cred`、`pp_fail`。
+`pp_pupu_token`、`pp_pupu_gid`、`pp_pupu_ctx`、`pp_done`、`pp_done_tasks`、`pp_warn`、`pp_cred`、`pp_fail`、`pp_gid_pool`、`pp_last_seen`（如手动配置过 `pp_scene_id` 也会残留）。
 残留不影响功能。其中 `pp_pupu_token`（登录态）与 `pp_pupu_ctx`（门店、`pp-suid`、`pp-userid`）
 含身份信息，重装或转手设备前建议清除。共享配置键 `bark_url` 不会被卸载删除，不再需要 Bark 时请手动清空。
 
@@ -111,7 +113,7 @@ Mac 端说明：
    - 只填 device key（如 `xxxxx`）时默认走 `https://api.day.app`
 2. **模块 `argument`**：`argument=bark=https://api.day.app/<key>`（值里含 `&` 等字符时请 URL 编码，例如 `bark=https%3A%2F%2Fapi.day.app%2Fkey`）
 
-推送使用 Bark V2 接口 `POST {server}/push`（JSON：`device_key` / `title` / `body` / `group`），标题形如 `朴朴签到 · 打卡成功`，`group=朴朴签到`。Bark 请求失败只写脚本日志（`bark: network error` / `bark: code=...`），不影响签到流程；cron 模式会等 Bark 推送完成后再结束（最多 9 秒，因此 cron 需配置 `timeout=20`）。
+推送使用 Bark V2 接口 `POST {server}/push`（JSON：`device_key` / `title` / `body` / `group`），标题形如 `朴朴签到 · 打卡成功`，`group=朴朴签到`。Bark 请求失败只写脚本日志（`bark: network error` / `bark: code=...`），不影响签到流程；cron 模式会等 Bark 推送完成后再结束（最多 9 秒），v5.12 起 cron 还需覆盖换组时的候选验证请求，因此 `timeout=45`。
 
 > 注意：拦截阶段（打开小程序抓凭据时）必须保持**零阻塞**，所以「凭据已获取」只发本地通知，不发 Bark；最迟 10 分钟后的 cron 结果通知（打卡成功 / 今日已打卡 / 登录态不可用 / 打卡失败）会通过 Bark 送达。
 
@@ -128,6 +130,10 @@ Mac 端说明：
 cron 触发
   ↓ 本地解 JWT exp；已过期则静默退出
 GET  /client/game/task_system/user_tasks/task_groups/{gid}
+  ↓ 若 gid 已结束（end_time 过期）或返回 301/302/303/304：
+    拉 POST /client/marketing/scenes/v6/layout 提取 task/list?id=<uuid> 入候选池
+    → 逐个 GET 验证候选（errcode=0、未过期、属打卡组，失败冷却 30 分钟）
+    → 全部未开场则静默等下轮；有可用组才写回 pp_pupu_gid 并用新组继续
   ↓ 筛 task_status===0 && !check_in_lock
 POST .../task/{gid}/{tid}/cumulative_clock   （task_rule_type=20）
 POST .../task/{gid}/{tid}/clock              （其他）
@@ -183,6 +189,8 @@ POST .../task/{gid}/{tid}/clock              （其他）
 | `400000 一天只能打卡一次` | 该任务尚未到日期（良性）| 静默，等下一轮 |
 | `400000 非法请求` | 缺少位置头 | 静默（GET 阶段）|
 | `400000 任务组未生效` | 活动已结束 | 静默 |
+| `301/302/303/304` | 组不存在 / 未开场 / 已结束（官方前端同按不可用处理）| 触发自动换组；无可用候选时静默等下轮 |
+| `end_time` 已过（`activity ended`）| 当前活动周期已结束 | 触发自动换组；换到的新组只复验一次不循环 |
 | `403 签名不存在` / `403 签名非法` | 未登录 / 登录态失效 | 提醒（每天 1 条）|
 
 ### 登录态（token）时效
@@ -197,7 +205,7 @@ POST .../task/{gid}/{tid}/clock              （其他）
 客户端无法续期，只有**小程序运行时**会重新登录换新 token。因此：
 
 - ✅ **打开朴朴小程序任意页面**（不必进签到页），脚本抓到新 token 后由 cron 在 10 分钟内打卡
-- ✅ 活动换周时进一次签到页即可让脚本抓到新的 `task_group_id`
+- ✅ 活动换周无需手动进签到页（v5.12 起）：cron 自动从常驻场景布局与候选池发现新 `task_group_id` 并切换
 - ⚠️ `cron` 兜底只在 token 仍有效时生效；过期后静默跳过，不发通知
 - ⚠️ 如果一整天都不打开小程序，当天无法自动打卡（微信小程序登录态机制决定，非脚本限制）
 
@@ -220,10 +228,12 @@ POST .../task/{gid}/{tid}/clock              （其他）
 - **打卡交给 cron**：每 10 分钟检查一次，token 有效时自动完成打卡，最迟 10 分钟内到账。
   cron 必须**全天**运行（含凌晨）：`$done({})` 之后脚本随时可能被回收，拦截路径不能承担
   任何异步后续，打卡时效完全由 cron 粒度决定，而用户打开小程序的时刻不受限。
-- **纯回调式**：不使用 async/await，规避 Surge 的 JSC 兼容问题
+- **async/await + Promise**：请求统一走 `shared/surge_core.js` 的 `request()`（构建期内联为单文件，已在本机 Surge jsc 实测）
 - **本地校验 JWT 过期**：解析 `exp` 判断，比依赖 `400000` 可靠（该码有多种含义）
 - **每日防重**：成功后写当日标记，同一天不再请求接口
-- **自动适配新活动**：每周活动 `task_group_id` 会变，脚本从请求中自动抓取，无需改配置
+- **自动适配新活动**：每周活动 `task_group_id` 会变。拦截 URL 发现的新组先入候选池（`pp_gid_pool`），当前组仍有效就不切换；
+  当前组失效时才用 token 直拉常驻场景 layout（`POST /client/marketing/scenes/v6/layout`，默认场景 `0199efbf-...`，
+  可用模块 `argument` 的 `scene=` 或键 `pp_scene_id` 覆盖）提取 `task/list?id=` 新组并服务端验证，全自动换组
 - **自动判断打卡类型**：`task_rule_type=20` 走 `cumulative_clock`，否则走 `clock`
 - **UA 跟随真实值**：抓取小程序请求的 `User-Agent` 保存复用，硬编码仅作兜底
   （服务端已有按头校验的先例，见上文位置头）
@@ -243,6 +253,9 @@ POST .../task/{gid}/{tid}/clock              （其他）
 | `pp_warn` | 最近一次登录态提醒的日期 |
 | `pp_cred` | 最近一次「凭据已获取」通知的日期 |
 | `pp_fail` | 最近一次失败通知的日期 |
+| `pp_gid_pool` | JSON 数组：候选 `task_group_id` 池 `[{g, ts, fail}]`（最多 12 个，`fail` 用于 30 分钟未生效冷却）|
+| `pp_last_seen` | 最近一次抓到客户端 `task_system` 请求的秒级时间戳（mac 自动化据此判断已抓到请求）|
+| `pp_scene_id` | （可选，手动设置）覆盖默认常驻场景 ID；一般无需设置 |
 | `bark_url` | （与青瓷脚本共用）Bark 推送地址 / device key；可选，不自动清理 |
 
 所有日期型 key 用**固定键名 + 值存日期串**（`YYYY-M-D`，本地时间，不补零）。
@@ -257,7 +270,9 @@ POST .../task/{gid}/{tid}/clock              （其他）
 |---|---|
 | 完全无日志 | 脚本未触发：检查 MITM 开关、`hostname`、`script-path` 是否加载 |
 | `signin token=MISSING` | 未抓到凭据，打开一次小程序 |
-| `signin ... gid=MISSING` | 未抓到活动 ID，进一次签到页 |
+| `signin ... gid=MISSING` | 本地尚无活动 ID：先自动拉场景布局发现，失败才发一次提醒 |
+| `gid rotated: <old> -> <new>` | 已自动验证并切换到新一期活动组 |
+| `gid rotate unresolved (silent)` / `candidate not ready` | 新候选尚未开场（如 302），静默等下轮 cron（正常换周空窗）|
 | `missing location headers` | 缺门店位置头，进一次签到页 |
 | `token ok, N min left` | 正常，剩余 N 分钟 |
 | `skip: token expired (silent)` | token 过期，静默跳过（正常行为，打开小程序即恢复）|

@@ -76,7 +76,7 @@ tail -n 30 ~/Library/Logs/checkin-watchdog.log
 1. 通过 Accessibility 把微信主窗口重置到 `(200,80)`、大小 `646×570`（逻辑坐标，与屏幕缩放无关），用 `open -a` + `lsappinfo` 确认微信在前台；进程在但窗口被关到 Dock 时会 `open -a` 重新唤出主窗口
 2. 若微信停在 280×380 的快捷登录窗，点击绿色「登录」按钮（4.2.1 设置中未找到“自动登录”开关，重启后通常仍需手机确认一次）
 3. 关闭旧的对应小程序窗口；依次点击：会话 → 发现 → 小程序（截图确认“小程序”行绿色高亮，已选中则不重复点）
-4. **朴朴**：在“最近使用”与“我的常用”两行共 8 个图标里按绿色圆形图标识别朴朴超市（朴朴被挤出最近使用前 4 时仍可在“我的常用”命中） → 点击打开 → 等 `pp_pupu_token` 变化 → 调 `pupu_signin_cron`（最多 3 次直到 `pp_done` 为今天）
+4. **朴朴**：全图连通域识别绿色圆形图标（跳过左侧导航栏，按窗口原点把截图本地坐标换算为屏幕坐标，兼容右侧停靠「笔记」等面板撑宽主窗口；找到绿色图标但 3 轮未打开时绝不盲点其它位置） → 点击打开 → 等 `pp_pupu_token` 变化或 Surge 心跳键 `pp_last_seen` 更新 → 调 `pupu_signin_cron`（最多 3 次直到 `pp_done` 为今天）
    **星妈会**：先按 `xmh_token` 文件 mtime 判断年龄；不足约 5 天则跳过 UI 只调 cron，否则用 48×48 图标模板匹配金色星形星妈会图标 → 点击打开 → 等 `xmh_token` 变化 → 调 `星妈会维持`（最多 3 次直到 `xmh_done` 为今天）
 5. 用 AX 关闭小程序窗口，保持桌面干净
 
@@ -108,10 +108,10 @@ mac/
 
 ## 截图与权限
 
-- `WeChatAuto screenshot` 只截取微信主窗口（`SCContentFilter(desktopIndependentWindow:)`），图像为 1x 逻辑像素（窗口内坐标）；Python 侧所有像素判断已同步改为窗口本地坐标（`SLOT_LOCAL_CENTERS` / `MINI_ROW_LOCAL`），不再把整块屏幕上的其它 App 写入磁盘。
+- `WeChatAuto screenshot` 只截取微信主窗口（`SCContentFilter(desktopIndependentWindow:)`），图像为 1x 逻辑像素（窗口内坐标）；Python 侧像素判断以窗口本地坐标进行（`MINI_ROW_LOCAL` 取色；星妈会按 `SLOT_LOCAL_CENTERS` 模板匹配；朴朴全图找绿色图标后加回所选主窗口的屏幕原点 `(x, y)` 得到全局点击坐标），不再把整块屏幕上的其它 App 写入磁盘。
 - 截图临时文件默认用 `tempfile.mkstemp` 创建随机路径（0600），识别/取色后立即删除；仍可用 `WECHAT_AUTO_SHOT` 覆盖路径，但同样用后即删。
 - 辅助功能权限是必需的：`listWindows` 在没有屏幕录制权限导致 `CGWindowName` 为空时，改用辅助功能 API 列微信窗口（`asAXUIElement`/`asAXValue` 均先校验 CFType，不再使用强转）。
-- 屏幕录制权限只影响截图取色/模板匹配；无权限时朴朴会退化为盲点“我的常用”第一项（需预先把朴朴加入“我的常用”首位），星妈会退化为盲点“最近使用”第一项，若目标不在对应位置仍会失败。
+- 屏幕录制权限只影响截图取色/图标识别；**仅当截图权限不可用**时朴朴才退化为盲点“我的常用”第一项（需预先把朴朴加入“我的常用”首位），截图正常但未识别到绿色图标时不盲点。星妈会在未匹配到模板时仍会按原逻辑盲点“最近使用”第一项（注：星妈会 `find_slot` 不区分截图权限与未匹配）。
 
 ## 巡检与卸载
 
@@ -123,7 +123,7 @@ mac/
 
 | 现象 | 原因与处理 |
 |---|---|
-| `no green slot detected` / `FAIL: could not open 朴朴超市` | 微信不在前台、屏幕已锁定、朴朴不在“最近使用”前 4 个图标（先手动打开一次），或微信 UI 改版。先解锁屏幕、手动打开一次重试 |
+| `no green icon detected` / `FAIL: could not open 朴朴超市` | 微信不在前台、屏幕已锁定、朴朴不在小程序面板可见区域（先手动打开一次），或图标颜色/微信 UI 改版。先解锁屏幕、手动打开一次重试 |
 | `no xmh icon matched` / `FAIL: could not open 星妈会` | 同上；另可重新截 48×48 星妈会图标替换 `~/Library/Application Support/WeChatAuto/xmh_icon.png`（或重新运行 `bash mac/install.sh xmh` 恢复模板） |
 | 日志显示 `FAIL: WeChat still at login window` | 微信重启后需要手机确认登录。在手机上确认一次；之后只要 Mac 微信不退出/不重启即可持续自动运行 |
 | 日志 `WeChat window not visible, reopening via open -a` | 微信主窗口被关到 Dock，脚本自动重新唤出；若仍失败请手动点 Dock 微信图标并登录 |

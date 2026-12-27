@@ -768,5 +768,193 @@ class MainFlowTest(unittest.TestCase):
                 xmh.wc.run_miniapp_task = saved
 
 
+class HeartbeatAndTargetHookTest(unittest.TestCase):
+    """v5.12：find_target 动态坐标 / screenshot 不可用时才兜底 / pp_last_seen 心跳早退。"""
+
+    def setUp(self):
+        self.saved = {
+            "ensure_wechat": wc.ensure_wechat,
+            "windows": wc.windows,
+            "helper": wc.helper,
+            "activate_wechat": wc.activate_wechat,
+            "navigate_to_mini_panel": wc.navigate_to_mini_panel,
+            "mini_row_state": wc.mini_row_state,
+            "wait_open_or_token": wc.wait_open_or_token,
+            "surge_cron": wc.surge_cron,
+            "store_read": wc.store_read,
+            "token_sig": wc.token_sig,
+            "sleep": wc.time.sleep,
+            "time": wc.time.time,
+        }
+        self.now = 10000.0
+        self.logs = []
+        self.clicks = []
+        self.closes = []
+        wc.time.sleep = lambda s: setattr(self, "now", self.now + s)
+        wc.time.time = lambda: self.now
+        wc.ensure_wechat = lambda log: 4242
+        wc.windows = lambda *a, **k: []
+        wc.activate_wechat = lambda pid=None: None
+        wc.navigate_to_mini_panel = lambda *a, **k: None
+        wc.mini_row_state = lambda *a, **k: True
+        wc.token_sig = lambda key: ("sig", 1)
+        wc.store_read = lambda key: ""
+        wc.surge_cron = lambda name: (0, "")
+
+        def fake_helper(*args, **kw):
+            if args and args[0] == "click":
+                self.clicks.append((args[1], args[2]))
+            if args and args[0] == "close":
+                self.closes.append((args[1], args[2]))
+                return 0, "closed=1", ""
+            return 0, "", ""
+
+        wc.helper = fake_helper
+
+    def tearDown(self):
+        for name, fn in self.saved.items():
+            if name == "sleep":
+                wc.time.sleep = fn
+            elif name == "time":
+                wc.time.time = fn
+            else:
+                setattr(wc, name, fn)
+
+    def make_spec(self, **over):
+        spec = {
+            "window_title": "朴朴超市",
+            "label": "mini program",
+            "day": "2026-12-27",
+            "token_key": "pp_pupu_token",
+            "done_key": "pp_done",
+            "cron_name": "pupu_signin_cron",
+            "cron_log_match": "pupu_signin",
+            "fallback_slot": wc.COMMON_FIRST_INDEX,
+            "no_slot_msg": "no green icon detected in 9s",
+            "fallback_msg": "fallback: click 我的常用 slot 0 without screenshot permission",
+            "log": self.logs.append,
+        }
+        spec.update(over)
+        return spec
+
+    def test_heartbeat_breaks_early_without_window_or_token_change(self):
+        click_ts = self.now
+        seq = ["", "", str(int(click_ts))]
+        wc.store_read = lambda key: seq.pop(0) if seq else str(int(click_ts))
+        t0 = self.now
+        opened, refreshed = wc.wait_open_or_heartbeat("朴朴超市", "pp_pupu_token", ("sig", 1), click_ts, timeout=30.0)
+        self.assertTrue(opened)
+        self.assertFalse(refreshed)
+        self.assertLess(self.now - t0, 5.0, "心跳出现应立即返回，不死等 30s")
+
+    def test_stale_heartbeat_ignored(self):
+        wc.store_read = lambda key: str(int(self.now) - 120)
+        opened, refreshed = wc.wait_open_or_heartbeat("朴朴超市", "pp_pupu_token", ("sig", 1), self.now, timeout=3.0)
+        self.assertEqual((opened, refreshed), (False, False))
+
+    def test_find_target_clicks_dynamic_coordinate_and_skips_blind_fallback(self):
+        wc.store_read = lambda key: "2026-12-27" if key == "pp_done" else ""
+        seen_waits = []
+
+        def fake_wait(title, key, before, click_ts, timeout=30.0, grace=1.5):
+            # 第一轮未打开（且截图正常 shot_ok=True）；若误走兜底会再调一次
+            seen_waits.append((timeout, grace))
+            return (False, False)
+
+        rc = wc.run_miniapp_task(self.make_spec(
+            ax_close_old=True,
+            find_target=lambda: ((733, 231), True),
+            wait_open=fake_wait,
+        ))
+        self.assertEqual(rc, 3)
+        self.assertEqual(len(seen_waits), 3, "截图正常但找不到/打不开时绝不触发兜底盲点")
+        fallback_center = wc.SLOT_CENTERS[wc.COMMON_FIRST_INDEX]
+        self.assertNotIn(fallback_center, self.clicks, "绝不盲点固定槽位")
+        self.assertTrue(all(c == (733, 231) for c in self.clicks), self.clicks)
+        self.assertGreaterEqual(len(self.closes), 1, "ax_close_old 开场即按 AX 关闭旧窗口")
+
+    def test_find_target_falls_back_only_when_screenshot_unusable(self):
+        wc.store_read = lambda key: "2026-12-27" if key == "pp_done" else ""
+
+        def fake_wait(title, key, before, click_ts, timeout=30.0, grace=1.5):
+            # 前 3 轮动态目标点击失败，兜底点击（grace=0.0）成功
+            return (True, False) if grace == 0.0 else (False, False)
+
+        rc = wc.run_miniapp_task(self.make_spec(
+            find_target=lambda: (None, False),
+            wait_open=fake_wait,
+        ))
+        self.assertEqual(rc, 0)
+        self.assertIn(wc.SLOT_CENTERS[wc.COMMON_FIRST_INDEX], self.clicks)
+
+    def test_find_target_recovers_when_found_on_second_round(self):
+        wc.store_read = lambda key: "2026-12-27" if key == "pp_done" else ""
+        calls = []
+
+        def ft():
+            calls.append(1)
+            return (None, True) if len(calls) < 2 else ((500, 300), True)
+
+        rc = wc.run_miniapp_task(self.make_spec(
+            find_target=ft,
+            wait_open=lambda *a, **k: (True, False),
+        ))
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.clicks, [(500, 300)])
+
+
+@unittest.skipUnless(PIL_OK, "需要 Pillow")
+class PupuGreenIconScanTest(unittest.TestCase):
+    """scan_green_icons：窗口本地截图坐标 + 窗口原点偏移 → 屏幕全局坐标；忽略左侧栏与小绿点。"""
+
+    def test_global_offset_and_decoys(self):
+        from PIL import Image, ImageDraw
+        pupu = load("mac/pupu_auto.py", "pupu_scan_test")
+        with tempfile.TemporaryDirectory() as d:
+            shot_file = os.path.join(d, "shot.png")
+            im = Image.new("RGB", (848, 570), (255, 255, 255))
+            dr = ImageDraw.Draw(im)
+            dr.ellipse((30, 140, 82, 192), fill=(20, 170, 80))     # 左侧导航栏绿色圆（x<130，应忽略）
+            dr.ellipse((490, 140, 542, 192), fill=(20, 170, 80))    # 主面板目标绿圆（中心 local ≈ 516,166）
+            dr.ellipse((300, 200, 310, 210), fill=(20, 170, 80))    # 小绿点（应过滤）
+            im.save(shot_file)
+
+            saved = (pupu.wc.helper, pupu.wc.windows, pupu.wc.drop_shot, pupu.log)
+            pupu.log = lambda m: None
+            # helper 每次被调 screenshot 时重写一份新图（drop_shot 会删文件）
+            pupu.wc.drop_shot = lambda p: None
+
+            def fake_helper(*args, **kw):
+                if args and args[0] == "screenshot":
+                    im.save(args[1])
+                    return 0, "", ""
+                return 0, "", ""
+
+            pupu.wc.helper = fake_helper
+            pupu.wc.windows = lambda *a, **k: [
+                {"name": "微信", "x": 10, "y": 10, "w": 500, "h": 400},      # 较小同名窗，不应选
+                {"name": "微信", "x": 200, "y": 80, "w": 848, "h": 570},     # 主窗口（与截图目标一致）
+            ]
+            try:
+                out = pupu.scan_green_icons()
+            finally:
+                (pupu.wc.helper, pupu.wc.windows, pupu.wc.drop_shot, pupu.log) = saved
+            self.assertIsNotNone(out)
+            self.assertEqual(len(out), 1, out)
+            gx, gy, n = out[0]
+            self.assertAlmostEqual(gx, 200 + 516, delta=3)
+            self.assertAlmostEqual(gy, 80 + 166, delta=3)
+
+    def test_screenshot_failure_returns_none(self):
+        pupu = load("mac/pupu_auto.py", "pupu_scan_test_none")
+        saved = (pupu.wc.helper, pupu.log)
+        pupu.log = lambda m: None
+        pupu.wc.helper = lambda *a, **k: (1, "", "no permission")
+        try:
+            self.assertIsNone(pupu.scan_green_icons())
+        finally:
+            pupu.wc.helper, pupu.log = saved
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

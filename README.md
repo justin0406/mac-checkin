@@ -84,7 +84,7 @@ bash mac/install.sh --uninstall     # 卸载全部 LaunchAgent 与复制到本�
 ```bash
 python3 tools/build.py --check                             # 发布脚本与 shared/surge_core.js + 各任务 src 一致
 node --check pupu/scripts/pupu_signin.js
-node pupu/tests/harness.js pupu/scripts/pupu_signin.js     # 47 条断言
+node pupu/tests/harness.js pupu/scripts/pupu_signin.js     # 65 条断言
 
 node --check xmh/scripts/xmh_sign.js
 node xmh/tests/harness.js xmh/scripts/xmh_sign.js          # 44 条断言
